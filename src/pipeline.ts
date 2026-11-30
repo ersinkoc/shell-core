@@ -2,6 +2,12 @@ import { EventEmitter } from 'events';
 import type { ProgressCallback, FileInfo } from './types.js';
 import { ShellError } from './errors.js';
 import { getFileInfo, resolvePath, createPathMatcher, joinPaths } from './utils.js';
+import { glob, type GlobOptions } from './glob.js';
+import { statelessRegex } from './text.js';
+import { createReadStream, createWriteStream } from 'fs';
+import { pipeline as streamPipeline } from 'stream/promises';
+import { createGzip } from 'zlib';
+import { mkdir } from 'fs/promises';
 
 export interface PipelineOptions {
   readonly parallel?: number;
@@ -14,6 +20,8 @@ export interface PipelineStep<TInput, TOutput> {
   name: string;
   execute(input: TInput): Promise<TOutput> | TOutput;
   condition?(input: TInput): boolean;
+  /** Called before every execution so stateful steps start fresh. */
+  reset?(): void;
 }
 
 export interface TransformStep<T> extends PipelineStep<T, T> {
@@ -107,6 +115,7 @@ export class Pipeline<T = string> extends EventEmitter {
 
   private async executeSteps(inputs: unknown[]): Promise<any[]> {
     let currentData = inputs;
+    for (const step of this.steps) step.reset?.();
     
     // If no steps, just emit progress for the passthrough
     if (this.steps.length === 0) {
@@ -115,7 +124,7 @@ export class Pipeline<T = string> extends EventEmitter {
     }
     
     for (let stepIndex = 0; stepIndex < this.steps.length; stepIndex++) {
-      const step = this.steps[stepIndex]!;
+      const step = this.steps[stepIndex];
       
       if (this.options.verbose) {
         this.emit('stepStart', { step: step.name, inputs: currentData.length });
@@ -175,6 +184,7 @@ export class Pipeline<T = string> extends EventEmitter {
           }
         } catch (error) {
           errors.push(error as Error);
+          this.reportItemError(step, input, error);
           if (this.options.failFast) break;
         }
         
@@ -207,6 +217,7 @@ export class Pipeline<T = string> extends EventEmitter {
             }
           } else {
             errors.push(chunkResult.error as Error);
+            this.reportItemError(step, chunkResult.input, chunkResult.error);
             if (this.options.failFast) break;
           }
         }
@@ -222,6 +233,16 @@ export class Pipeline<T = string> extends EventEmitter {
     }
 
     return results;
+  }
+
+  /**
+   * With `failFast: false` a failing item is dropped from the output; emit
+   * 'itemError' so the failure is observable instead of silently swallowed.
+   */
+  private reportItemError(step: AnyPipelineStep<unknown>, input: unknown, error: unknown): void {
+    if (!this.options.failFast) {
+      this.emit('itemError', { step: step.name, input, error });
+    }
   }
 
   private async executeStepOnInput(step: AnyPipelineStep<unknown>, input: unknown): Promise<unknown> {
@@ -259,12 +280,15 @@ export class FilePipeline extends Pipeline<string> {
     }, `find-${pattern}`) as FilePipeline;
   }
 
-  public filterBySize(minSize?: number, maxSize?: number): FilePipeline {
+  /** Keep files whose size is within [minSize, maxSize] bytes. Also accepts `{ min, max }`. */
+  public filterBySize(minSize?: number | { min?: number; max?: number }, maxSize?: number): FilePipeline {
+    const range: { min?: number; max?: number } =
+      typeof minSize === 'object' && minSize !== null ? minSize : { min: minSize as number | undefined, max: maxSize };
     return this.filter(async (path: string) => {
       try {
         const info = await getFileInfo(path);
-        if (minSize !== undefined && info.size < minSize) return false;
-        if (maxSize !== undefined && info.size > maxSize) return false;
+        if (range.min !== undefined && info.size < range.min) return false;
+        if (range.max !== undefined && info.size > range.max) return false;
         return true;
       } catch {
         return false;
@@ -327,7 +351,7 @@ export class FilePipeline extends Pipeline<string> {
       if (!info.isFile) return path;
       
       const parts = resolvedPath.split(/[\\/]/);
-      const filename = parts[parts.length - 1]!;
+      const filename = parts[parts.length - 1];
       const newFilename = fn(filename);
       
       if (newFilename !== filename) {
@@ -348,7 +372,9 @@ export class FilePipeline extends Pipeline<string> {
       const resolvedDest = resolvePath(destination);
       const filename = path.split(/[/\\]/).pop() || '';
       const destPath = joinPaths(resolvedDest, filename);
-      await this.shell.move(path, destPath);
+      await mkdir(resolvedDest, { recursive: true });
+      // __internal: errors must reject the pipeline even when the shell is non-fatal.
+      await this.shell.move(path, destPath, { __internal: true } as any);
       return destPath;
     }, `moveTo-${destination}`) as FilePipeline;
   }
@@ -358,6 +384,7 @@ export class FilePipeline extends Pipeline<string> {
       const resolvedDest = resolvePath(destination);
       const filename = path.split(/[/\\]/).pop() || '';
       const destPath = joinPaths(resolvedDest, filename);
+      await mkdir(resolvedDest, { recursive: true });
       // Pass __internal flag to ensure errors are thrown
       await this.shell.copy(path, destPath, { ...options, __internal: true } as any);
       return destPath; // Return new path after copy
@@ -366,19 +393,61 @@ export class FilePipeline extends Pipeline<string> {
 
   public remove(options?: { force?: boolean; trash?: boolean }): FilePipeline {
     return this.transform(async (path: string) => {
-      await this.shell.remove(path, { recursive: true, ...options });
+      await this.shell.remove(path, { recursive: true, ...options, __internal: true } as any);
       return path;
     }, 'remove') as FilePipeline;
   }
 
+  /**
+   * Gzip each file to `<path>.gz` (streaming; the original is kept) and pass the
+   * compressed path on. Only `'gzip'` is supported; `'zip'` throws, since zip
+   * archives cannot be produced without a dependency.
+   */
   public compress(algorithm: 'gzip' | 'zip' = 'gzip'): FilePipeline {
     return this.transform(async (path: string) => {
-      const compressedPath = `${path}.${algorithm === 'gzip' ? 'gz' : 'zip'}`;
-      
-      // This would need to be implemented based on the compression library
-      // For now, return the original path
+      if (algorithm !== 'gzip') {
+        throw new ShellError(
+          `Compression algorithm '${algorithm}' is not supported (only 'gzip')`,
+          'INVALID_OPERATION',
+          'compress',
+          path
+        );
+      }
+      const source = resolvePath(path);
+      const compressedPath = `${source}.gz`;
+      try {
+        await streamPipeline(createReadStream(source), createGzip(), createWriteStream(compressedPath));
+      } catch (error) {
+        throw ShellError.fromNodeError(error as NodeJS.ErrnoException, 'compress', source);
+      }
       return compressedPath;
     }, `compress-${algorithm}`) as FilePipeline;
+  }
+
+  /**
+   * Add the files matching a glob pattern to the pipeline input (resolved when
+   * `execute()` runs), e.g.
+   * `shell.filePipeline().glob('src/**\/*.ts').filterBySize(100).execute()`.
+   * Matched paths are absolute.
+   */
+  public glob(pattern: string | readonly string[], options: Omit<GlobOptions, 'absolute'> = {}): FilePipeline {
+    this.globSources.push({ pattern, options });
+    return this;
+  }
+
+  private readonly globSources: { pattern: string | readonly string[]; options: Omit<GlobOptions, 'absolute'> }[] = [];
+
+  /**
+   * Run the pipeline. Paths matched by `glob()` sources are appended to `input`
+   * (which may be omitted when the pipeline has a glob source).
+   */
+  public override async execute(input?: string[] | string): Promise<any[]> {
+    const given = input === undefined ? [] : Array.isArray(input) ? input : [input];
+    const found: string[] = [];
+    for (const source of this.globSources) {
+      found.push(...await glob(source.pattern, { ...source.options, absolute: true }));
+    }
+    return await super.execute([...given, ...found]);
   }
 
   public getInfo(): Pipeline<FileInfo> {
@@ -412,8 +481,8 @@ export class TextPipeline extends Pipeline<string> {
 
     // For text operations, process the entire array as one unit
     let currentData: string[] = inputs;
+    for (const step of this.steps) step.reset?.();
     
-    let hasNonTransformOps = false;
     let hasSingleWrappingTransform = false;
     
     for (const step of this.steps) {
@@ -433,12 +502,12 @@ export class TextPipeline extends Pipeline<string> {
           currentData = result;
         }
       } else if (step.type === 'filter') {
-        currentData = currentData.filter(item => step.execute(item) as boolean);
-        hasNonTransformOps = true;
+        // Predicates may be async: await them instead of treating the Promise as truthy.
+        const keep = await Promise.all(currentData.map(item => step.execute(item)));
+        currentData = currentData.filter((_, i) => Boolean(keep[i]));
       } else if (step.type === 'map') {
         const results = await Promise.all(currentData.map(item => step.execute(item)));
         currentData = results as string[];
-        hasNonTransformOps = true;
       }
     }
     
@@ -449,7 +518,7 @@ export class TextPipeline extends Pipeline<string> {
   public grep(pattern: string | RegExp, options?: { ignoreCase?: boolean; invert?: boolean }): TextPipeline {
     const regex = typeof pattern === 'string' 
       ? new RegExp(pattern, options?.ignoreCase ? 'i' : '')
-      : pattern;
+      : statelessRegex(pattern, options?.ignoreCase ? 'i' : '');
     
     return this.filter((line: string) => {
       const matches = regex.test(line);
@@ -529,15 +598,26 @@ export class TextPipeline extends Pipeline<string> {
   }
 
   public unique(): TextPipeline {
-    const seen = new Set<string>();
-    
-    return this.filter((line: string) => {
-      if (seen.has(line)) {
-        return false;
+    // The "seen" set is reset at the start of every execute(); a set shared across
+    // runs made a reused pipeline drop every line on its second execution.
+    let seen = new Set<string>();
+    const step: FilterStep<string> & { reset(): void } = {
+      type: 'filter',
+      name: 'unique',
+      reset: () => {
+        seen = new Set<string>();
+      },
+      execute: (line: string) => {
+        if (seen.has(line)) {
+          return false;
+        }
+        seen.add(line);
+        return true;
       }
-      seen.add(line);
-      return true;
-    }, 'unique') as TextPipeline;
+    };
+    
+    this.steps.push(step as AnyPipelineStep<unknown>);
+    return this;
   }
 
   public count(): Pipeline<number> {

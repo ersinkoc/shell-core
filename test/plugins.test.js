@@ -1,9 +1,9 @@
 import { test, describe } from 'node:test';
 import { strict as assert } from 'node:assert';
 import { join } from 'path';
-import { writeFile, mkdir, rm } from 'fs/promises';
+import { mkdir, rm } from 'fs/promises';
 import { tmpdir } from 'os';
-import { createShell, BasePlugin, GitPlugin } from '../dist/esm/index.js';
+import { createShell, BasePlugin, GitPlugin } from '../dist/index.js';
 
 const testDir = join(tmpdir(), 'shell-plugins-test-' + Date.now());
 
@@ -20,7 +20,7 @@ class TestPlugin extends BasePlugin {
     'test.add': async (a, b) => {
       return parseInt(a) + parseInt(b);
     },
-    'test.fileOp': async (filename, content) => {
+    'test.fileOp': async (filename) => {
       await this.shell.touch(filename);
       return `Created ${filename}`;
     }

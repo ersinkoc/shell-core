@@ -1,7 +1,7 @@
 import { test, describe } from 'node:test';
 import { strict as assert } from 'node:assert';
 import { readFile, writeFile, mkdir, rm } from 'fs/promises';
-import { shell, createShell, ShellError, GitPlugin } from '../dist/esm/index.js';
+import { shell, createShell, ShellError, GitPlugin } from '../dist/index.js';
 import { join } from 'path';
 import { tmpdir } from 'os';
 

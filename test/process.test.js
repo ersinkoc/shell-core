@@ -3,7 +3,7 @@ import { strict as assert } from 'node:assert';
 import { join } from 'path';
 import { writeFile, mkdir, rm } from 'fs/promises';
 import { tmpdir } from 'os';
-import { createShell } from '../dist/esm/index.js';
+import { createShell } from '../dist/index.js';
 
 const testDir = join(tmpdir(), 'shell-process-test-' + Date.now());
 const shell = createShell({ silent: true, retries: 0 });
@@ -235,7 +235,7 @@ describe('Process Execution Tests', () => {
     `);
     
     const startTime = Date.now();
-    const result = await shell.spawn('node', [signalScript], {
+    await shell.spawn('node', [signalScript], {
       killSignal: 'SIGTERM',
       timeout: 2000
     });
@@ -248,8 +248,6 @@ describe('Process Execution Tests', () => {
   });
   
   test('should handle command retries', async () => {
-    let attempts = 0;
-    
     // Create a command that fails first two times
     await mkdir(testDir, { recursive: true });
     const retryScript = join(testDir, 'retry-test.js');
@@ -280,7 +278,7 @@ describe('Process Execution Tests', () => {
         attempts: 3,
         delay: 100,
         backoff: 1,
-        shouldRetry: (error) => true
+        shouldRetry: () => true
       }
     });
     

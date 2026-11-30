@@ -29,7 +29,7 @@ import {
   formatDuration,
   PathCache,
   globalPathCache
-} from '../dist/esm/index.js';
+} from '../dist/index.js';
 
 const testDir = join(tmpdir(), 'shell-utils-test-' + Date.now());
 

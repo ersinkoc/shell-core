@@ -9,11 +9,15 @@ import {
   chmod,
   writeFile,
   symlink,
-  readlink
+  readlink,
+  realpath,
+  stat as fsStat
 } from 'fs/promises';
+import type { Stats } from 'fs';
+import { homedir } from 'os';
 import { createReadStream, createWriteStream } from 'fs';
 import { pipeline } from 'stream/promises';
-import { join } from 'path';
+import { basename, join, parse, resolve as resolveNative } from 'path';
 import type { 
   CopyOptions, 
   MoveOptions, 
@@ -28,13 +32,53 @@ import {
   pathExists, 
   getFileInfo, 
   isSubpath,
-  getParentDir 
+  getParentDir,
+  isWindows
 } from './utils.js';
+
+/** Strip trailing path separators (but keep a filesystem root such as `/` or `C:/`). */
+function stripTrailingSeparators(path: string): string {
+  const root = parse(path).root;
+  let result = path;
+  while (result.length > root.length && /[\\/]$/.test(result)) {
+    result = result.slice(0, -1);
+  }
+  return result;
+}
+
+function samePath(a: string, b: string): boolean {
+  const left = resolveNative(a);
+  const right = resolveNative(b);
+  return isWindows() ? left.toLowerCase() === right.toLowerCase() : left === right;
+}
+
+/**
+ * Refuse to remove targets whose loss is almost always a bug: the filesystem root,
+ * the user's home directory, and the current working directory or any of its
+ * ancestors (`rm -rf .`, `rm -rf ..`). Use `fs.rm` directly if you really mean it.
+ */
+function assertSafeRemoveTarget(path: string): void {
+  const target = resolveNative(path);
+  const reason =
+    samePath(target, parse(target).root) ? 'the filesystem root' :
+    samePath(target, homedir()) ? 'the home directory' :
+    samePath(target, process.cwd()) || isSubpath(target, process.cwd()) ? 'the current working directory or one of its parents' :
+    undefined;
+
+  if (reason) {
+    throw new ShellError(
+      `Refusing to remove ${reason}: ${target}`,
+      'INVALID_OPERATION',
+      'remove',
+      target
+    );
+  }
+}
 
 export class FileSystemOperations {
   public async copy(source: string, dest: string, options: CopyOptions = {}): Promise<void> {
-    const resolvedSource = resolvePath(source);
-    const resolvedDest = resolvePath(dest);
+    const resolvedSource = stripTrailingSeparators(resolvePath(source));
+    let resolvedDest = stripTrailingSeparators(resolvePath(dest));
     
     validatePath(resolvedSource, 'copy');
     validatePath(resolvedDest, 'copy');
@@ -48,6 +92,9 @@ export class FileSystemOperations {
         resolvedSource
       );
     }
+
+    // Like `cp file dir`: a file copied onto an existing directory lands inside it.
+    resolvedDest = await this.intoDirectory(resolvedSource, resolvedDest);
     
     const operation = async (): Promise<void> => {
       await this.copyImpl(resolvedSource, resolvedDest, options);
@@ -58,6 +105,25 @@ export class FileSystemOperations {
     } else {
       await operation();
     }
+  }
+
+  /**
+   * When `source` is not a directory and `dest` is an existing directory, return
+   * `dest/<basename(source)>` (cp/mv semantics); otherwise return `dest` unchanged.
+   */
+  private async intoDirectory(source: string, dest: string): Promise<string> {
+    let destStats: Stats;
+    let sourceStats: Stats;
+    try {
+      destStats = await fsStat(dest);
+      sourceStats = await fsStat(source);
+    } catch {
+      return dest;
+    }
+    if (destStats.isDirectory() && !sourceStats.isDirectory()) {
+      return join(dest, basename(source));
+    }
+    return dest;
   }
 
   private async copyImpl(source: string, dest: string, options: CopyOptions): Promise<void> {
@@ -94,25 +160,55 @@ export class FileSystemOperations {
           source
         );
       }
-      await this.copyDirectory(source, dest, options);
+      await this.copyDirectory(source, dest, options, new Set());
     } else if (sourceInfo.isSymlink && !options.followSymlinks) {
       await this.copySymlink(source, dest);
     } else {
       await this.copyFileWithProgress(source, dest, sourceInfo.size, options);
-    }
-    
-    // Preserve timestamps and permissions if requested
-    if (options.preserve) {
-      try {
-        await utimes(dest, sourceInfo.atime, sourceInfo.mtime);
-        await chmod(dest, sourceInfo.mode);
-      } catch (error) {
-        // Non-fatal errors in preservation
-      }
+      await this.preserveAttributes(dest, sourceInfo, options);
     }
   }
 
-  private async copyDirectory(source: string, dest: string, options: CopyOptions): Promise<void> {
+  /**
+   * Best-effort copy of timestamps and permission bits (`preserve: true`).
+   * Failures (e.g. a filesystem without chmod support) do not fail the copy.
+   */
+  private async preserveAttributes(
+    dest: string,
+    sourceInfo: { atime: Date; mtime: Date; mode: number },
+    options: CopyOptions
+  ): Promise<void> {
+    if (!options.preserve) return;
+    try {
+      await chmod(dest, sourceInfo.mode & 0o7777);
+    } catch {
+      // best effort
+    }
+    try {
+      await utimes(dest, sourceInfo.atime, sourceInfo.mtime);
+    } catch {
+      // best effort
+    }
+  }
+
+  private async copyDirectory(
+    source: string,
+    dest: string,
+    options: CopyOptions,
+    ancestors: Set<string>
+  ): Promise<void> {
+    // Detect symlink cycles when following links (a -> link -> a ...).
+    const real = await realpath(source);
+    if (ancestors.has(real)) {
+      throw new ShellError(
+        `Symbolic link cycle detected while copying: ${source}`,
+        'ELOOP',
+        'copy',
+        source
+      );
+    }
+    const chain = new Set(ancestors).add(real);
+
     // Create destination directory
     try {
       await fsMkdir(dest, { recursive: true });
@@ -128,14 +224,38 @@ export class FileSystemOperations {
       const sourcePath = join(source, entry.name);
       const destPath = join(dest, entry.name);
       
-      if (entry.isDirectory()) {
-        await this.copyDirectory(sourcePath, destPath, options);
-      } else if (entry.isSymbolicLink() && !options.followSymlinks) {
+      if (entry.isSymbolicLink() && !options.followSymlinks) {
         await this.copySymlink(sourcePath, destPath);
-      } else {
-        const fileInfo = await getFileInfo(sourcePath, options.followSymlinks ?? true);
-        await this.copyFileWithProgress(sourcePath, destPath, fileInfo.size, options);
+        continue;
       }
+
+      // Directories, regular files, and (when following links) link targets.
+      const entryInfo = entry.isSymbolicLink() || (!entry.isDirectory() && !entry.isFile())
+        ? await getFileInfo(sourcePath, true)
+        : undefined;
+      const isDirectory = entryInfo ? entryInfo.isDirectory : entry.isDirectory();
+      const isFile = entryInfo ? entryInfo.isFile : entry.isFile();
+
+      if (isDirectory) {
+        await this.copyDirectory(sourcePath, destPath, options, chain);
+      } else if (isFile) {
+        const fileInfo = entryInfo ?? await getFileInfo(sourcePath, true);
+        await this.copyFileWithProgress(sourcePath, destPath, fileInfo.size, options);
+        await this.preserveAttributes(destPath, fileInfo, options);
+      } else {
+        // FIFOs, sockets and devices would block or fail inside copyFile.
+        throw new ShellError(
+          `Unsupported file type: ${sourcePath}`,
+          'INVALID_OPERATION',
+          'copy',
+          sourcePath
+        );
+      }
+    }
+
+    // Directory timestamps last: copying entries into it updates its mtime.
+    if (options.preserve) {
+      await this.preserveAttributes(dest, await getFileInfo(source, true), options);
     }
   }
 
@@ -189,8 +309,8 @@ export class FileSystemOperations {
   }
 
   public async move(source: string, dest: string, options: MoveOptions = {}): Promise<void> {
-    const resolvedSource = resolvePath(source);
-    const resolvedDest = resolvePath(dest);
+    const resolvedSource = stripTrailingSeparators(resolvePath(source));
+    let resolvedDest = stripTrailingSeparators(resolvePath(dest));
     
     validatePath(resolvedSource, 'move');
     validatePath(resolvedDest, 'move');
@@ -198,6 +318,9 @@ export class FileSystemOperations {
     if (resolvedSource === resolvedDest) {
       return; // No-op
     }
+
+    // Like `mv file dir`: a file moved onto an existing directory lands inside it.
+    resolvedDest = await this.intoDirectory(resolvedSource, resolvedDest);
     
     // Check if destination exists and handle noClobber option
     if (options.noClobber && await pathExists(resolvedDest)) {
@@ -241,10 +364,13 @@ export class FileSystemOperations {
   }
 
   public async remove(path: string, options: RemoveOptions = {}): Promise<void> {
-    const resolvedPath = resolvePath(path);
+    // Trailing separators are stripped so that `remove('link/')` removes the symlink
+    // itself instead of resolving through it and deleting the link target's contents.
+    const resolvedPath = stripTrailingSeparators(resolvePath(path));
     validatePath(resolvedPath, 'remove');
+    assertSafeRemoveTarget(resolvedPath);
     
-    if (!await pathExists(resolvedPath)) {
+    if (!await this.lexists(resolvedPath)) {
       if (!options.force) {
         throw new ShellError(
           `Path does not exist: ${resolvedPath}`,
@@ -267,6 +393,16 @@ export class FileSystemOperations {
     }
   }
 
+  /** Like pathExists, but true for dangling symlinks as well. */
+  private async lexists(path: string): Promise<boolean> {
+    try {
+      await getFileInfo(path, false);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   private async removeImpl(path: string, options: RemoveOptions): Promise<void> {
     const fileInfo = await getFileInfo(path, false);
     
@@ -286,8 +422,18 @@ export class FileSystemOperations {
     }
   }
 
+  // Symlinks are never followed: Dirent.isDirectory() is false for a link, so a
+  // link to a directory is unlinked rather than descended into.
+  // `force` only ignores entries that have already disappeared (ENOENT); other
+  // failures (EACCES, EPERM, ENOTEMPTY, ...) are always reported.
   private async removeDirectory(path: string, options: RemoveOptions): Promise<void> {
-    const entries = await readdir(path, { withFileTypes: true });
+    let entries;
+    try {
+      entries = await readdir(path, { withFileTypes: true });
+    } catch (error) {
+      if (options.force && (error as NodeJS.ErrnoException).code === 'ENOENT') return;
+      throw ShellError.fromNodeError(error as NodeJS.ErrnoException, 'readdir', path);
+    }
     
     for (const entry of entries) {
       const entryPath = join(path, entry.name);
@@ -306,7 +452,7 @@ export class FileSystemOperations {
     try {
       await rmdir(path);
     } catch (error) {
-      if (!options.force) {
+      if (!(options.force && (error as NodeJS.ErrnoException).code === 'ENOENT')) {
         throw ShellError.fromNodeError(error as NodeJS.ErrnoException, 'rmdir', path);
       }
     }
@@ -319,7 +465,7 @@ export class FileSystemOperations {
         options.onProgress(1, 1);
       }
     } catch (error) {
-      if (!options.force) {
+      if (!(options.force && (error as NodeJS.ErrnoException).code === 'ENOENT')) {
         throw ShellError.fromNodeError(error as NodeJS.ErrnoException, 'unlink', path);
       }
     }

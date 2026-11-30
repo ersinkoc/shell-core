@@ -4,10 +4,10 @@
  */
 
 import { EventEmitter } from 'events';
-import { readdir, stat, readFile, writeFile } from 'fs/promises';
-import { join, dirname, relative, basename } from 'path';
+import { createHash } from 'crypto';
+import { lstat, stat, readFile, writeFile } from 'fs/promises';
+import { dirname, basename, resolve } from 'path';
 import type { 
-  ShellConfig, 
   CopyOptions, 
   MoveOptions, 
   RemoveOptions, 
@@ -19,6 +19,16 @@ import type {
 } from './types.js';
 import { ShellError } from './errors.js';
 import { pathExists, getFileInfo } from './utils.js';
+
+/** True if `path` exists (a dangling symlink counts as existing). */
+async function lexists(path: string): Promise<boolean> {
+  try {
+    await lstat(path);
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 /**
  * Transaction operation types
@@ -96,6 +106,8 @@ export interface TransactionResult<T = any> {
   readonly duration: number;
   readonly startTime: Date;
   readonly endTime?: Date;
+  /** Rollback steps that failed (only present when some step could not be undone). */
+  readonly rollbackErrors?: readonly { readonly step: RollbackStep; readonly error: unknown }[];
 }
 
 /**
@@ -128,6 +140,7 @@ export class Transaction extends EventEmitter implements TransactionalShell {
   private startTime: Date;
   private endTime?: Date;
   private backupCounter = 0;
+  private timeoutHandle?: NodeJS.Timeout;
   
   constructor(
     private shell: any, // The main shell instance
@@ -147,11 +160,13 @@ export class Transaction extends EventEmitter implements TransactionalShell {
     };
     
     if (this.options.timeout) {
-      setTimeout(() => {
-        if (this.state === 'running') {
-          this.handleTimeout();
+      this.timeoutHandle = setTimeout(() => {
+        if (this.state === 'running' || this.state === 'pending') {
+          void this.handleTimeout();
         }
       }, this.options.timeout);
+      // The timer must not keep the process alive after the work is done.
+      this.timeoutHandle.unref();
     }
   }
   
@@ -159,26 +174,54 @@ export class Transaction extends EventEmitter implements TransactionalShell {
     this.emit('timeout', this.id);
     this.state = 'timedout';
     await this.rollback();
+    // Remember that the transaction timed out so commit() reports it.
+    this.timedOut = true;
+  }
+
+  private timedOut = false;
+
+  private clearTimer(): void {
+    if (this.timeoutHandle) {
+      clearTimeout(this.timeoutHandle);
+      this.timeoutHandle = undefined;
+    }
   }
   
   private generateStepId(): string {
     return `step_${this.steps.length + 1}_${Date.now()}`;
   }
   
-  private async createBackup(filePath: string): Promise<string> {
-    const backupDir = this.options.backupDir!;
-    const backupName = `backup_${this.backupCounter++}_${Date.now()}_${basename(filePath)}`;
-    const backupPath = join(backupDir, this.id, backupName);
-    
-    // Ensure backup directory exists
-    await this.shell.mkdir(dirname(backupPath), { recursive: true });
-    
-    // Copy original file to backup location
-    if (await pathExists(filePath)) {
-      await this.shell.copy(filePath, backupPath);
+  /**
+   * Copy `filePath` (file, directory tree or symlink) into the transaction's backup
+   * directory. Returns undefined when the path does not exist. Failures throw: an
+   * operation must not proceed when its rollback data could not be saved.
+   */
+  private async createBackup(filePath: string): Promise<string | undefined> {
+    if (!await lexists(filePath)) {
+      return undefined;
     }
+
+    const backupDir = this.options.backupDir;
+    const backupName = `backup_${this.backupCounter++}_${Date.now()}_${basename(filePath)}`;
+    const backupPath = resolve(backupDir, this.id, backupName);
+    
+    await this.shell.mkdir(dirname(backupPath), { recursive: true, __internal: true });
+    await this.shell.copy(filePath, backupPath, { recursive: true, preserve: true, followSymlinks: false, __internal: true });
     
     return backupPath;
+  }
+  
+  /** Highest ancestor of `path` (or `path` itself) that does not exist yet. */
+  private async firstMissingAncestor(path: string): Promise<string | undefined> {
+    let current = resolve(path);
+    let missing: string | undefined;
+    while (!await lexists(current)) {
+      missing = current;
+      const parent = dirname(current);
+      if (parent === current) break;
+      current = parent;
+    }
+    return missing;
   }
   
   private async calculateChecksum(filePath: string): Promise<string | undefined> {
@@ -187,8 +230,7 @@ export class Transaction extends EventEmitter implements TransactionalShell {
         const fileInfo = await getFileInfo(filePath);
         if (fileInfo.isFile) {
           const content = await readFile(filePath);
-          const crypto = await import('crypto');
-          return crypto.createHash('md5').update(content).digest('hex');
+          return createHash('md5').update(content).digest('hex');
         }
       }
     } catch {
@@ -204,14 +246,12 @@ export class Transaction extends EventEmitter implements TransactionalShell {
     }
   }
   
-  // Transactional operations
-  
-  public async copy(source: string, dest: string, options: CopyOptions = {}): Promise<void> {
+  private assertActive(operation: string): void {
     if (this.state !== 'pending' && this.state !== 'running') {
       throw new ShellError(
         'Cannot perform operations on non-active transaction',
         'INVALID_OPERATION',
-        'transaction.copy',
+        `transaction.${operation}`,
         undefined,
         undefined,
         undefined,
@@ -219,18 +259,38 @@ export class Transaction extends EventEmitter implements TransactionalShell {
         false
       );
     }
-    
     this.state = 'running';
-    const stepId = this.generateStepId();
-    
-    // Create backup if destination exists
-    let backupPath: string | undefined;
-    if (await pathExists(dest)) {
-      backupPath = await this.createBackup(dest);
+  }
+
+  private recordDryRun(step: TransactionStep): boolean {
+    if (!this.options.dryRun) return false;
+    this.steps.push(step);
+    this.emit('step', step);
+    return true;
+  }
+
+  private recordStep(step: TransactionStep, rollbackStep?: RollbackStep): void {
+    this.steps.push(step);
+    if (rollbackStep) {
+      this.rollbackSteps.unshift(rollbackStep); // newest first, undone in reverse order
     }
-    
+    this.emit('step', step);
+    this.updateProgress();
+  }
+
+  private fail(error: unknown): never {
+    if (this.listenerCount('error') > 0) {
+      this.emit('error', error);
+    }
+    throw error;
+  }
+
+  // Transactional operations
+  
+  public async copy(source: string, dest: string, options: CopyOptions = {}): Promise<void> {
+    this.assertActive('copy');
     const step: TransactionStep = {
-      id: stepId,
+      id: this.generateStepId(),
       operation: 'copy',
       source,
       dest,
@@ -238,63 +298,23 @@ export class Transaction extends EventEmitter implements TransactionalShell {
       timestamp: new Date(),
       checksum: await this.calculateChecksum(source)
     };
-    
-    if (this.options.dryRun) {
-      this.steps.push(step);
-      this.emit('step', step);
-      return;
-    }
-    
+    if (this.recordDryRun(step)) return;
+
     try {
+      // Back up whatever the copy is about to overwrite.
+      const backupPath = await this.createBackup(dest);
       await this.shell.copy(source, dest, { ...options, __internal: true });
-      
-      // Create rollback step
-      const rollbackStep: RollbackStep = {
-        stepId,
-        operation: 'remove',
-        dest,
-        backupPath,
-        timestamp: new Date()
-      };
-      
-      this.steps.push(step);
-      this.rollbackSteps.unshift(rollbackStep); // Add to beginning for reverse order
-      
-      this.emit('step', step);
-      this.updateProgress();
-      
+      // Undo: delete the copy, then put the overwritten original back.
+      this.recordStep(step, { stepId: step.id, operation: 'remove', dest, backupPath, timestamp: new Date() });
     } catch (error) {
-      this.emit('error', error);
-      throw error;
+      this.fail(error);
     }
   }
   
   public async move(source: string, dest: string, options: MoveOptions = {}): Promise<void> {
-    if (this.state !== 'pending' && this.state !== 'running') {
-      throw new ShellError(
-        'Cannot perform operations on non-active transaction',
-        'INVALID_OPERATION',
-        'transaction.move',
-        undefined,
-        undefined,
-        undefined,
-        { state: this.state },
-        false
-      );
-    }
-    
-    this.state = 'running';
-    const stepId = this.generateStepId();
-    
-    // Create backup of source and destination
-    const sourceBackup = await this.createBackup(source);
-    let destBackup: string | undefined;
-    if (await pathExists(dest)) {
-      destBackup = await this.createBackup(dest);
-    }
-    
+    this.assertActive('move');
     const step: TransactionStep = {
-      id: stepId,
+      id: this.generateStepId(),
       operation: 'move',
       source,
       dest,
@@ -302,397 +322,165 @@ export class Transaction extends EventEmitter implements TransactionalShell {
       timestamp: new Date(),
       checksum: await this.calculateChecksum(source)
     };
-    
-    if (this.options.dryRun) {
-      this.steps.push(step);
-      this.emit('step', step);
-      return;
-    }
-    
+    if (this.recordDryRun(step)) return;
+
     try {
+      const destBackup = await this.createBackup(dest);
       await this.shell.move(source, dest, { ...options, __internal: true });
-      
-      // Create rollback step
-      const rollbackStep: RollbackStep = {
-        stepId,
-        operation: 'move',
-        source: dest,
-        dest: source,
-        backupPath: sourceBackup,
-        timestamp: new Date()
-      };
-      
-      this.steps.push(step);
-      this.rollbackSteps.unshift(rollbackStep);
-      
-      this.emit('step', step);
-      this.updateProgress();
-      
+      // Undo: move it back, then restore what was at the destination before.
+      this.recordStep(step, { stepId: step.id, operation: 'move', source: dest, dest: source, backupPath: destBackup, timestamp: new Date() });
     } catch (error) {
-      this.emit('error', error);
-      throw error;
+      this.fail(error);
     }
   }
   
   public async remove(path: string, options: RemoveOptions = {}): Promise<void> {
-    if (this.state !== 'pending' && this.state !== 'running') {
-      throw new ShellError(
-        'Cannot perform operations on non-active transaction',
-        'INVALID_OPERATION',
-        'transaction.remove',
-        undefined,
-        undefined,
-        undefined,
-        { state: this.state },
-        false
-      );
-    }
-    
-    this.state = 'running';
-    const stepId = this.generateStepId();
-    
-    // Create backup before removal
-    const backupPath = await this.createBackup(path);
-    const originalStats = await pathExists(path) ? await stat(path) : undefined;
-    
+    this.assertActive('remove');
     const step: TransactionStep = {
-      id: stepId,
+      id: this.generateStepId(),
       operation: 'remove',
       source: path,
       options,
       timestamp: new Date(),
       checksum: await this.calculateChecksum(path)
     };
-    
-    if (this.options.dryRun) {
-      this.steps.push(step);
-      this.emit('step', step);
-      return;
-    }
-    
+    if (this.recordDryRun(step)) return;
+
     try {
+      const originalStats = await pathExists(path) ? await stat(path) : undefined;
+      const backupPath = await this.createBackup(path);
       await this.shell.remove(path, { ...options, __internal: true });
-      
-      // Create rollback step to restore from backup
-      const rollbackStep: RollbackStep = {
-        stepId,
-        operation: 'copy',
-        source: backupPath,
-        dest: path,
-        originalStats,
-        timestamp: new Date()
-      };
-      
-      this.steps.push(step);
-      this.rollbackSteps.unshift(rollbackStep);
-      
-      this.emit('step', step);
-      this.updateProgress();
-      
+      this.recordStep(step, backupPath
+        ? { stepId: step.id, operation: 'copy', source: backupPath, dest: path, originalStats, timestamp: new Date() }
+        : undefined);
     } catch (error) {
-      this.emit('error', error);
-      throw error;
+      this.fail(error);
     }
   }
   
   public async mkdir(path: string, options: MkdirOptions = {}): Promise<void> {
-    if (this.state !== 'pending' && this.state !== 'running') {
-      throw new ShellError(
-        'Cannot perform operations on non-active transaction',
-        'INVALID_OPERATION',
-        'transaction.mkdir',
-        undefined,
-        undefined,
-        undefined,
-        { state: this.state },
-        false
-      );
-    }
-    
-    this.state = 'running';
-    const stepId = this.generateStepId();
-    
+    this.assertActive('mkdir');
     const step: TransactionStep = {
-      id: stepId,
+      id: this.generateStepId(),
       operation: 'mkdir',
       dest: path,
       options,
       timestamp: new Date()
     };
-    
-    if (this.options.dryRun) {
-      this.steps.push(step);
-      this.emit('step', step);
-      return;
-    }
-    
+    if (this.recordDryRun(step)) return;
+
     try {
+      // Only directories created by this step may be removed on rollback; a
+      // pre-existing directory (and its contents) must be left alone.
+      const created = await this.firstMissingAncestor(path);
       await this.shell.mkdir(path, { ...options, __internal: true });
-      
-      // Create rollback step to remove directory
-      const rollbackStep: RollbackStep = {
-        stepId,
-        operation: 'remove',
-        dest: path,
-        timestamp: new Date()
-      };
-      
-      this.steps.push(step);
-      this.rollbackSteps.unshift(rollbackStep);
-      
-      this.emit('step', step);
-      this.updateProgress();
-      
+      this.recordStep(step, created
+        ? { stepId: step.id, operation: 'remove', dest: created, timestamp: new Date() }
+        : undefined);
     } catch (error) {
-      this.emit('error', error);
-      throw error;
+      this.fail(error);
     }
   }
   
   public async touch(path: string, options: TouchOptions = {}): Promise<void> {
-    if (this.state !== 'pending' && this.state !== 'running') {
-      throw new ShellError(
-        'Cannot perform operations on non-active transaction',
-        'INVALID_OPERATION',
-        'transaction.touch',
-        undefined,
-        undefined,
-        undefined,
-        { state: this.state },
-        false
-      );
-    }
-    
-    this.state = 'running';
-    const stepId = this.generateStepId();
-    
-    // Backup if file exists
-    let backupPath: string | undefined;
-    const existedBefore = await pathExists(path);
-    if (existedBefore) {
-      backupPath = await this.createBackup(path);
-    }
-    
+    this.assertActive('touch');
     const step: TransactionStep = {
-      id: stepId,
+      id: this.generateStepId(),
       operation: 'touch',
       dest: path,
       options,
       timestamp: new Date()
     };
-    
-    if (this.options.dryRun) {
-      this.steps.push(step);
-      this.emit('step', step);
-      return;
-    }
-    
+    if (this.recordDryRun(step)) return;
+
     try {
+      const backupPath = await this.createBackup(path);
+      const createdParent = backupPath ? undefined : await this.firstMissingAncestor(dirname(resolve(path)));
       await this.shell.touch(path, { ...options, __internal: true });
-      
-      // Create rollback step
-      const rollbackStep: RollbackStep = existedBefore ? {
-        stepId,
-        operation: 'copy',
-        source: backupPath!,
-        dest: path,
-        timestamp: new Date()
-      } : {
-        stepId,
-        operation: 'remove',
-        dest: path,
-        timestamp: new Date()
-      };
-      
-      this.steps.push(step);
-      this.rollbackSteps.unshift(rollbackStep);
-      
-      this.emit('step', step);
-      this.updateProgress();
-      
+      this.recordStep(step, backupPath
+        ? { stepId: step.id, operation: 'copy', source: backupPath, dest: path, timestamp: new Date() }
+        : { stepId: step.id, operation: 'remove', dest: createdParent ?? path, timestamp: new Date() });
     } catch (error) {
-      this.emit('error', error);
-      throw error;
+      this.fail(error);
     }
   }
   
+  /**
+   * Run a command inside the transaction. A non-zero exit status throws a
+   * COMMAND_FAILED ShellError so that `shell.transaction()` rolls back.
+   * Commands themselves cannot be undone; they are recorded for auditing.
+   */
   public async exec(command: string, options: ExecOptions = {}): Promise<CommandResult> {
-    if (this.state !== 'pending' && this.state !== 'running') {
-      throw new ShellError(
-        'Cannot perform operations on non-active transaction',
-        'INVALID_OPERATION',
-        'transaction.exec',
-        undefined,
-        undefined,
-        undefined,
-        { state: this.state },
-        false
-      );
-    }
-    
-    this.state = 'running';
-    const stepId = this.generateStepId();
-    
+    this.assertActive('exec');
     const step: TransactionStep = {
-      id: stepId,
+      id: this.generateStepId(),
       operation: 'exec',
       command,
       options,
       timestamp: new Date()
     };
-    
-    if (this.options.dryRun) {
-      this.steps.push(step);
-      this.emit('step', step);
-      return {
-        stdout: '[DRY RUN]',
-        stderr: '',
-        code: 0,
-        signal: null,
-        success: true,
-        duration: 0
-      };
+    if (this.recordDryRun(step)) {
+      return { stdout: '[DRY RUN]', stderr: '', code: 0, signal: null, success: true, duration: 0 };
     }
-    
+
     try {
-      const result = await this.shell.exec(command, { ...options, __internal: true });
-      
-      // Note: Command execution cannot be rolled back
-      // We just record it for audit purposes
-      this.steps.push(step);
-      
-      this.emit('step', step);
-      this.updateProgress();
-      
+      const result: CommandResult = await this.shell.exec(command, { ...options, __internal: true });
+      if (!result.success) {
+        throw ShellError.commandFailed(command, result.code, result.stderr);
+      }
+      this.recordStep(step);
       return result;
-      
     } catch (error) {
-      this.emit('error', error);
-      throw error;
+      this.fail(error);
     }
   }
   
+  /** Like {@link exec}: a non-zero exit status throws so the transaction rolls back. */
   public async spawn(command: string, args: readonly string[] = [], options: SpawnOptions = {}): Promise<CommandResult> {
-    if (this.state !== 'pending' && this.state !== 'running') {
-      throw new ShellError(
-        'Cannot perform operations on non-active transaction',
-        'INVALID_OPERATION',
-        'transaction.spawn',
-        undefined,
-        undefined,
-        undefined,
-        { state: this.state },
-        false
-      );
-    }
-    
-    this.state = 'running';
-    const stepId = this.generateStepId();
-    
+    this.assertActive('spawn');
     const step: TransactionStep = {
-      id: stepId,
+      id: this.generateStepId(),
       operation: 'spawn',
       command,
       args,
       options,
       timestamp: new Date()
     };
-    
-    if (this.options.dryRun) {
-      this.steps.push(step);
-      this.emit('step', step);
-      return {
-        stdout: '[DRY RUN]',
-        stderr: '',
-        code: 0,
-        signal: null,
-        success: true,
-        duration: 0
-      };
+    if (this.recordDryRun(step)) {
+      return { stdout: '[DRY RUN]', stderr: '', code: 0, signal: null, success: true, duration: 0 };
     }
-    
+
     try {
-      const result = await this.shell.spawn(command, args, { ...options, __internal: true });
-      
-      // Note: Command execution cannot be rolled back
-      this.steps.push(step);
-      
-      this.emit('step', step);
-      this.updateProgress();
-      
+      const result: CommandResult = await this.shell.spawn(command, args, { ...options, __internal: true });
+      if (!result.success) {
+        throw ShellError.commandFailed([command, ...args].join(' '), result.code, result.stderr);
+      }
+      this.recordStep(step);
       return result;
-      
     } catch (error) {
-      this.emit('error', error);
-      throw error;
+      this.fail(error);
     }
   }
   
   public async writeFile(path: string, content: string): Promise<void> {
-    if (this.state !== 'pending' && this.state !== 'running') {
-      throw new ShellError(
-        'Cannot perform operations on non-active transaction',
-        'INVALID_OPERATION',
-        'transaction.writeFile',
-        undefined,
-        undefined,
-        undefined,
-        { state: this.state },
-        false
-      );
-    }
-    
-    this.state = 'running';
-    const stepId = this.generateStepId();
-    
-    // Backup original content if file exists
-    let originalContent: string | undefined;
-    let backupPath: string | undefined;
-    if (await pathExists(path)) {
-      originalContent = await readFile(path, 'utf-8');
-      backupPath = await this.createBackup(path);
-    }
-    
+    this.assertActive('writeFile');
     const step: TransactionStep = {
-      id: stepId,
+      id: this.generateStepId(),
       operation: 'write',
       dest: path,
       content,
       timestamp: new Date()
     };
-    
-    if (this.options.dryRun) {
-      this.steps.push(step);
-      this.emit('step', step);
-      return;
-    }
-    
+    if (this.recordDryRun(step)) return;
+
     try {
+      const backupPath = await this.createBackup(path);
       await writeFile(path, content, 'utf-8');
-      
-      // Create rollback step
-      const rollbackStep: RollbackStep = originalContent !== undefined ? {
-        stepId,
-        operation: 'write',
-        dest: path,
-        originalContent,
-        timestamp: new Date()
-      } : {
-        stepId,
-        operation: 'remove',
-        dest: path,
-        timestamp: new Date()
-      };
-      
-      this.steps.push(step);
-      this.rollbackSteps.unshift(rollbackStep);
-      
-      this.emit('step', step);
-      this.updateProgress();
-      
+      this.recordStep(step, backupPath
+        ? { stepId: step.id, operation: 'copy', source: backupPath, dest: path, timestamp: new Date() }
+        : { stepId: step.id, operation: 'remove', dest: path, timestamp: new Date() });
     } catch (error) {
-      this.emit('error', error);
-      throw error;
+      this.fail(error);
     }
   }
   
@@ -701,7 +489,7 @@ export class Transaction extends EventEmitter implements TransactionalShell {
   }
   
   public async commit(): Promise<void> {
-    if (this.state === 'timedout') {
+    if (this.state === 'timedout' || this.timedOut) {
       throw ShellError.timeout('transaction', this.options.timeout || 0);
     }
     
@@ -720,22 +508,33 @@ export class Transaction extends EventEmitter implements TransactionalShell {
     
     this.state = 'committed';
     this.endTime = new Date();
+    this.clearTimer();
     
-    // Clean up backup directory if commit is successful
-    if (this.options.backupDir) {
-      try {
-        const backupPath = join(this.options.backupDir, this.id);
-        if (await pathExists(backupPath)) {
-          await this.shell.remove(backupPath, { recursive: true, force: true });
-        }
-      } catch {
-        // Ignore cleanup errors
-      }
-    }
+    await this.removeBackups();
     
     this.emit('committed', this.getResult());
   }
+
+  private async removeBackups(): Promise<void> {
+    if (!this.options.backupDir) return;
+    const backupPath = resolve(this.options.backupDir, this.id);
+    try {
+      if (await pathExists(backupPath)) {
+        await this.shell.remove(backupPath, { recursive: true, force: true, __internal: true });
+      }
+    } catch (error) {
+      if (this.listenerCount('cleanupError') > 0) {
+        this.emit('cleanupError', { path: backupPath, error });
+      }
+    }
+  }
   
+  /**
+   * Undo every completed step, newest first. Steps that fail to roll back are
+   * reported through 'rollbackError' events and collected in the returned
+   * result's `rollbackErrors`; backups are kept on disk when anything failed so
+   * the data can still be recovered manually.
+   */
   public async rollback(): Promise<void> {
     if (this.state === 'rolled_back') {
       return; // Already rolled back
@@ -756,6 +555,7 @@ export class Transaction extends EventEmitter implements TransactionalShell {
     
     this.state = 'failed';
     this.endTime = new Date();
+    this.clearTimer();
     
     // Execute rollback steps in reverse order
     for (const rollbackStep of this.rollbackSteps) {
@@ -768,32 +568,62 @@ export class Transaction extends EventEmitter implements TransactionalShell {
         this.emit('rollbackStep', rollbackStep);
         
       } catch (error) {
+        this.rollbackErrors.push({ step: rollbackStep, error });
         this.emit('rollbackError', { step: rollbackStep, error });
         // Continue with other rollback steps even if one fails
       }
     }
     
+    if (this.rollbackErrors.length === 0) {
+      await this.removeBackups();
+    }
+
     this.state = 'rolled_back';
     this.emit('rolledBack', this.getResult());
   }
+
+  private readonly rollbackErrors: { step: RollbackStep; error: unknown }[] = [];
+
+  /** Rollback steps that could not be undone (empty when rollback fully succeeded). */
+  public getRollbackErrors(): readonly { step: RollbackStep; error: unknown }[] {
+    return [...this.rollbackErrors];
+  }
   
+  private async restore(backupPath: string, target: string): Promise<void> {
+    if (await lexists(target)) {
+      await this.shell.remove(target, { recursive: true, force: true, __internal: true });
+    }
+    await this.shell.copy(backupPath, target, { recursive: true, preserve: true, followSymlinks: false, __internal: true });
+  }
+
   private async executeRollbackStep(step: RollbackStep): Promise<void> {
     switch (step.operation) {
       case 'copy':
+        // Restore a backup over the current path.
         if (step.source && step.dest) {
-          await this.shell.copy(step.source, step.dest);
+          await this.restore(step.source, step.dest);
         }
         break;
         
       case 'move':
+        // Move back, then restore anything the move had overwritten.
         if (step.source && step.dest) {
-          await this.shell.move(step.source, step.dest);
+          await this.shell.move(step.source, step.dest, { __internal: true });
+          if (step.backupPath) {
+            await this.restore(step.backupPath, step.source);
+          }
         }
         break;
         
       case 'remove':
+        // Delete what the step created, then restore anything it had overwritten.
         if (step.dest) {
-          await this.shell.remove(step.dest, { recursive: true, force: true });
+          if (await lexists(step.dest)) {
+            await this.shell.remove(step.dest, { recursive: true, force: true, __internal: true });
+          }
+          if (step.backupPath) {
+            await this.restore(step.backupPath, step.dest);
+          }
         }
         break;
         
@@ -820,6 +650,7 @@ export class Transaction extends EventEmitter implements TransactionalShell {
   public getResult<T = any>(): TransactionResult<T> {
     return {
       id: this.id,
+      ...(this.rollbackErrors.length > 0 ? { rollbackErrors: this.getRollbackErrors() } : {}),
       state: this.state,
       steps: this.getSteps(),
       rollbackSteps: [...this.rollbackSteps],

@@ -7,7 +7,7 @@
  * showcasing atomic operations that can be safely reverted if any step fails.
  */
 
-import { shell, Transaction } from '../dist/esm/index.js';
+import { shell, Transaction } from '../dist/index.js';
 import { join } from 'path';
 
 async function transactionDemo() {

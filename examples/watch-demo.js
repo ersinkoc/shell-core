@@ -7,7 +7,7 @@
  * of @oxog/shell-core, showcasing cross-platform file monitoring with advanced features.
  */
 
-import { shell, createHotReloader } from '../dist/esm/index.js';
+import { shell, createHotReloader } from '../dist/index.js';
 import { createWriteStream } from 'fs';
 import { join } from 'path';
 

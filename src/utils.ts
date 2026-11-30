@@ -3,6 +3,7 @@ import { join, resolve, normalize, isAbsolute, sep, parse, format, relative } fr
 import { platform, homedir } from 'os';
 import type { FileInfo } from './types.js';
 import { ShellError } from './errors.js';
+import { compileGlob, type PathMatcherOptions } from './glob.js';
 
 export function isWindows(): boolean {
   return platform() === 'win32';
@@ -43,6 +44,7 @@ export function validatePath(path: string, operation: string): void {
   }
   
   // Check for null bytes and control characters
+  // eslint-disable-next-line no-control-regex -- rejecting control characters is the point
   if (/[\0\x01-\x1f]/.test(path)) {
     throw new ShellError(`Invalid characters in path for ${operation}`, 'EINVAL', operation, path);
   }
@@ -178,10 +180,10 @@ export function removeTrailingSeparator(path: string): string {
 }
 
 export function isSubpath(parent: string, child: string): boolean {
-  const normalizedParent = resolvePath(parent);
-  const normalizedChild = resolvePath(child);
-  
-  return normalizedChild.startsWith(ensureTrailingSeparator(normalizedParent));
+  // path.relative handles both separators and (on Windows) drive-letter casing;
+  // comparing strings against `sep` broke on Windows where resolvePath emits `/`.
+  const rel = relative(resolve(resolvePath(parent)), resolve(resolvePath(child)));
+  return rel !== '' && rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
 }
 
 export function getRelativePath(from: string, to: string): string {
@@ -194,51 +196,16 @@ export function getRelativePath(from: string, to: string): string {
   return relative(fromPath, toPath);
 }
 
-export function createPathMatcher(patterns: string | readonly string[]): (path: string) => boolean {
-  const patternArray = Array.isArray(patterns) ? patterns : [patterns];
-  
-  if (patternArray.length === 0) {
-    return () => false;
-  }
-  
-  const regexPatterns = patternArray.map(pattern => {
-    // Split pattern by ** to handle it specially
-    const parts = pattern.split('**');
-    
-    if (parts.length === 1) {
-      // No ** in pattern, handle normally
-      let escaped = pattern
-        .replace(/[.+^${}()|[\]\\]/g, '\\$&')
-        .replace(/\*/g, '[^/]*')
-        .replace(/\?/g, '[^/]');
-      return new RegExp(`^${escaped}$`);
-    }
-    
-    // Has ** patterns, build regex differently
-    const regexParts = parts.map(part => {
-      // Escape each part and convert single * and ?
-      return part
-        .replace(/[.+^${}()|[\]\\]/g, '\\$&')
-        .replace(/\*/g, '[^/]*')
-        .replace(/\?/g, '[^/]');
-    });
-    
-    // Join with pattern that matches zero or more path segments
-    let joinedPattern = regexParts.join('(?:.*/)?');
-    
-    // Fix double slashes that can occur when joining
-    joinedPattern = joinedPattern.replace(/\/\(\?\:\.\*\/\)\?\//g, '(?:.*/)?');
-    
-    return new RegExp(`^${joinedPattern}$`);
-  });
-  
-  return (path: string): boolean => {
-    // Normalize path for pattern matching - always use forward slashes for patterns
-    let normalizedPath = normalizePath(path);
-    // Convert to forward slashes for pattern matching consistency
-    normalizedPath = normalizedPath.replace(/\\/g, '/');
-    return regexPatterns.some(regex => regex.test(normalizedPath));
-  };
+/**
+ * Compile glob pattern(s) (`*`, `?`, `**`, `{a,b}`) into a path predicate.
+ * Matching is linear-time per segment (no catastrophic regex backtracking) and
+ * accepts both `/` and `\` separators in the tested path.
+ */
+export function createPathMatcher(
+  patterns: string | readonly string[],
+  options: PathMatcherOptions = {}
+): (path: string) => boolean {
+  return compileGlob(patterns, options);
 }
 
 export function formatBytes(bytes: number): string {
@@ -254,7 +221,7 @@ export function formatBytes(bytes: number): string {
   }
   
   const value = bytes / Math.pow(k, i);
-  return `${value.toFixed(1)} ${sizes[i]!}`;
+  return `${value.toFixed(1)} ${sizes[i]}`;
 }
 
 export function formatDuration(ms: number): string {

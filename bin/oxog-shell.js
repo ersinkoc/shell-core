@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-import { createShell } from '../dist/esm/index.js';
+import { createShell } from '../dist/index.js';
 import { readFile } from 'fs/promises';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
@@ -49,7 +49,7 @@ EXAMPLES:
   oxog-shell find "**/*.js" | oxog-shell grep "TODO"
   oxog-shell pipeline build.yaml
   
-For more information, visit: https://github.com/oxog/shell-core
+For more information, visit: https://github.com/ersinkoc/shell-core
 `);
 }
 
@@ -59,7 +59,7 @@ async function showVersion() {
     const packageJson = JSON.parse(await readFile(packagePath, 'utf-8'));
     console.log(`@oxog/shell-core v${packageJson.version}`);
   } catch {
-    console.log('@oxog/shell-core v1.0.0');
+    console.log('@oxog/shell-core (unknown version)');
   }
 }
 
@@ -120,7 +120,8 @@ async function executePipeline(yamlFile) {
     // Simple YAML parser for basic pipeline definitions
     const lines = content.split('\n').filter(line => line.trim() && !line.trim().startsWith('#'));
     
-    const shell = createShell({ silent: false });
+    const shell = createShell({ silent: false, retries: 0 });
+    let failures = 0;
     
     console.log(`🔗 Executing pipeline: ${yamlFile}`);
     
@@ -135,14 +136,20 @@ async function executePipeline(yamlFile) {
           if (result.success) {
             console.log(`✅ Success`);
           } else {
+            failures++;
             console.log(`❌ Failed with code ${result.code}`);
           }
         } catch (error) {
+          failures++;
           console.log(`❌ Error: ${error.message}`);
         }
       }
     }
     
+    if (failures > 0) {
+      console.error(`❌ Pipeline completed with ${failures} failed step(s)`);
+      process.exit(1);
+    }
     console.log('🎉 Pipeline completed');
   } catch (error) {
     console.error(`❌ Pipeline failed: ${error.message}`);
@@ -170,13 +177,20 @@ async function main() {
     return;
   }
   
-  // Create shell with CLI options
+  const intOption = (value, fallback) => {
+    const parsedValue = Number.parseInt(value, 10);
+    return Number.isFinite(parsedValue) && parsedValue >= 0 ? parsedValue : fallback;
+  };
+
+  // Create shell with CLI options. `fatal: true` so that a failed operation
+  // reaches the catch below and exits non-zero instead of printing success.
   const shell = createShell({
     silent: parsed.options.silent || false,
     verbose: parsed.options.verbose || false,
-    parallel: parseInt(parsed.options.parallel) || 4,
-    timeout: parseInt(parsed.options.timeout) || 30000,
-    retries: parseInt(parsed.options.retry) || 3
+    fatal: true,
+    parallel: intOption(parsed.options.parallel, 4) || 4,
+    timeout: intOption(parsed.options.timeout, 30000),
+    retries: intOption(parsed.options.retry, 3)
   });
   
   try {
@@ -272,7 +286,9 @@ async function main() {
           throw new Error('find requires a pattern');
         }
         const pattern = parsed.args[0];
-        const results = await shell.find(pattern).execute(['.']);
+        // Like `find . -name <pattern>` when the pattern has no directory part.
+        const globPattern = pattern.includes('/') ? pattern : `**/${pattern}`;
+        const results = await shell.glob(globPattern, { onlyFiles: false });
         results.forEach(file => console.log(file));
         break;
       }

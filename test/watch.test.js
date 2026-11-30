@@ -1,9 +1,9 @@
 import { test, describe } from 'node:test';
 import { strict as assert } from 'node:assert';
 import { join } from 'path';
-import { writeFile, mkdir, rm, readFile } from 'fs/promises';
+import { writeFile, mkdir, rm } from 'fs/promises';
 import { tmpdir } from 'os';
-import { createShell } from '../dist/esm/index.js';
+import { createShell } from '../dist/index.js';
 
 const testDir = join(tmpdir(), 'shell-watch-test-' + Date.now());
 const shell = createShell({ silent: true });
@@ -26,9 +26,9 @@ describe('Watch System Tests', () => {
     
     // Verify watcher events are available
     const events = ['add', 'change', 'unlink', 'addDir', 'unlinkDir', 'ready', 'error'];
-    events.forEach(event => {
-      assert.equal(typeof watcher.on, 'function');
-    });
+    for (const event of events) {
+      assert.equal(typeof watcher.on, 'function', `watcher.on available for ${event}`);
+    }
     
     await watcher.close();
     

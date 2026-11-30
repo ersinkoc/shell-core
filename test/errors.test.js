@@ -6,7 +6,7 @@ import {
   isRecoverableError, 
   withRetry, 
   createDefaultRetryOptions 
-} from '../dist/esm/index.js';
+} from '../dist/index.js';
 
 describe('Error System Tests', () => {
   

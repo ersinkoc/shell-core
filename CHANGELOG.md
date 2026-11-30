@@ -5,24 +5,110 @@ All notable changes to @oxog/shell-core will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [1.1.0] - 2026-11-30
 
-### Added
-- Comprehensive documentation and examples
-- Production-ready build automation examples
-- Advanced log analysis and data processing examples
-- GitHub Actions workflow templates
+This release also contains the previously unreleased fixes from December 2025 that never
+reached npm (GitPlugin and `spawn({ shell: true })` argument quoting, `exec` exit-code/error-code
+handling, `withRetry` validation, signal-name parsing in `killall`, `cut` range validation,
+`PathCache` constructor, `normalizePath` separators). There was no 1.0.1 release.
+
+### Security
+- `which()` no longer builds a `which <name>` shell command: `which("ls; touch x")`,
+  `` which("ls`cmd`") `` and `which("ls$(cmd)")` executed the injected command. PATH (and
+  PATHEXT on Windows) is now searched in-process.
+- `killall()` passed the process name inside double quotes to `sh`, so `$(...)` ran. It now uses
+  `pkill`/`taskkill` with an argv array.
+- `GitPlugin` rejects remote/branch names starting with `-` (`git.pull('--upload-pack=<cmd>', ...)`
+  executed `<cmd>`), passes file lists after `--`, and validates `log({ limit })`.
+- Plugin command names such as `__proto__.x`, `constructor.x` or `copy.x` polluted
+  `Shell.prototype` / built-in methods for every shell instance; they are now rejected with
+  `PLUGIN_ERROR` before the plugin is installed.
+- `remove()` refuses the filesystem root, the home directory (`remove('~/')`) and the current
+  working directory or any of its parents (`remove('.')`, `remove('..')`).
+- `remove('link/')` (trailing slash on a symlink to a directory) deleted the contents of the link
+  target outside the tree; trailing separators are now stripped so the link itself is removed.
+- Glob matching (`createPathMatcher`, watch `ignored`) used backtracking regular expressions:
+  `*a*a*a*a*a*a*a*a*a*b` against 40 characters took about 11 s, and longer inputs hung the
+  process. Matching is now linear per path segment.
 
 ### Fixed
-- All test warnings and deprecation messages resolved
-- Pipeline system array handling improved
-- Error propagation in transaction system
-- Cross-platform compatibility issues
+- **Packaging:** `require('@oxog/shell-core')` failed (`main`/`exports.require` pointed at a
+  `dist/cjs/index.js` that did not exist and the CJS files required each other by the wrong
+  names), and the published 1.0.0 archive contained no type declarations. The package now ships
+  `dist/index.js` (ESM), `dist/index.cjs` (CJS), `dist/index.d.ts` and `dist/index.d.cts`.
+- `shell.exec()` on a default shell (`retries: 3`) re-ran a failing command three times with
+  1 s/2 s back-off and then threw `COMMAND_FAILED`. Commands now run once and resolve with
+  `{ success: false, code }`; they are only retried when `exec`/`spawn` get an explicit `retry`.
+- `retries` now only retries transient file-system errors (`EBUSY`, `EMFILE`, `ENFILE`, `ENOSPC`,
+  `TIMEOUT`); `ENOENT`/`EACCES` failures are reported immediately instead of after ~3 s of
+  retries.
+- `exec()` with `timeout` threw `INVALID_OPERATION` instead of returning a result; it now resolves
+  with `success: false`, `signal`, `code` 128+n and `timedOut: true`.
+- `spawn()` reported exit code `0` for processes killed by a signal (including timeouts), and its
+  SIGKILL fallback never fired, so a child ignoring SIGTERM ran to completion past `timeout`.
+  `killSignal` is now honoured, too.
+- `spawn()`/`exec()` left the child's stdin open, so commands reading stdin (`cat`, `sort`) never
+  finished; stdin is now closed (or receives `input`).
+- `parallel()` with `failFast: true` never settled after a non-zero exit, and string commands
+  ignored the shell's `silent`, `cwd`, `env` and `timeout` settings.
+- Transactions:
+  - rollback of `tx.mkdir()` on an existing directory deleted that directory and its contents;
+  - rollback of `tx.copy()`/`tx.move()` onto an existing file deleted the original instead of
+    restoring it;
+  - rollback of `tx.remove()` on a directory restored nothing (backups of directories silently
+    failed);
+  - a failing `tx.exec()`/`tx.spawn()` did not roll the transaction back;
+  - `autoCommit: true` left the transaction open and its backups on disk;
+  - `dryRun` still wrote backups;
+  - the 30 s timeout timer kept the process alive after the transaction finished;
+  - rollback errors were swallowed; they are now emitted as `rollbackError` and returned in
+    `getRollbackErrors()` (backups are kept when a rollback step fails).
+- `watch()` followed by an immediate `close()` leaked file watchers and kept the process alive
+  forever (this also hung the test suite); `ignored` now accepts an array as documented.
+- `grep()` with a `/g` or `/y` RegExp skipped every other matching line; with `multiline: true`
+  it threw `Invalid flags 'gg'`; `maxMatches` is now a total across files.
+- `tail()` returned an empty last line for files ending in a newline and read the whole file into
+  memory; it now reads from the end of the file. `head({ bytes })`/`tail({ bytes })` read only
+  the requested bytes.
+- `textPipeline().grep(/x/g)` skipped lines, `unique()` returned nothing when a pipeline was
+  executed twice, and async `filter()` predicates were treated as always true.
+- `filePipeline().moveTo()`/`.remove()` reported success when the operation failed;
+  `copyTo()`/`moveTo()` create the destination directory.
+- `filePipeline().compress()` returned a `.gz` path without writing anything; `'gzip'` now
+  streams a real gzip file and `'zip'` throws (not supported without dependencies).
+- `copy(..., { preserve: true })` only preserved the top-level entry; nested files and
+  directories now keep their timestamps and permission bits.
+- `copy(..., { followSymlinks: true })` failed with `EISDIR` on symlinked directories; it now
+  copies them and fails with `ELOOP` on cycles. FIFOs/sockets are rejected instead of hanging.
+- `remove({ force: true })` hid permission errors and resolved while the tree still existed;
+  `force` now only ignores missing paths. Dangling symlinks can be removed.
+- `createPathMatcher('src/**/*.js')` matched `srcfoo.js` and `src-old/a.js`; `{a,b}` braces are
+  now supported (as used in the README).
+- `isSubpath()` compared a `/`-normalised path against a `\`-terminated prefix on Windows, so it
+  could not return true there and the "copy a directory into itself" check never fired (found by
+  inspection; CI does not run on Windows). It now uses `path.relative`.
+- CLI: failed `copy`/`move`/`remove`/`mkdir`/`touch` printed a success message and exited 0;
+  `find` printed nothing; `--retry 0` was treated as 3; `pipeline` exited 0 when steps failed.
+
+### Added
+- `glob(patterns, options)` (also `shell.glob()` and `filePipeline().glob()`): `*`, `?`, `**`,
+  `{a,b}`, `dot`, `ignore`, `absolute`, `onlyFiles`, `followSymlinks` (cycle-safe).
+- `shell.readFile()`, `shell.writeFile()` and `shell.stat()`, which the README already documented.
+- `CommandResult.timedOut`, `expandBraces()`, `ParallelOptions`, `Transaction#getRollbackErrors()`,
+  pipeline `itemError` events when `failFast: false`.
+- `filterBySize({ min, max })` object form; plugin `install`/`uninstall` hooks are optional.
 
 ### Changed
-- Updated all examples with modern patterns
-- Enhanced README with comprehensive API documentation
-- Improved contributing guidelines
+- `copy(file, existingDir)` and `move(file, existingDir)` place the file inside the directory
+  (like `cp`/`mv`) instead of failing with `EISDIR`. Directory sources keep their behaviour.
+- Built with tsup into single ESM/CJS bundles; `dist/` is no longer committed. Source maps are
+  not published.
+- README rewritten to match the actual API (removed `shell.text()`, `shell.transform()`,
+  `shell.rmdir()`, `pipeline().glob()` and other examples that did not exist) and to describe the
+  `fatal` error semantics.
+- Release tooling: CI on Node 18–24 (lint, typecheck, coverage, build, package check), manual
+  OIDC `publish.yml`; the tag-triggered `release.yml` that published with an `NPM_TOKEN` (and to
+  GitHub Packages) and the Docker jobs referencing a non-existent Dockerfile were removed.
 
 ## [1.0.0] - 2025-08-18
 

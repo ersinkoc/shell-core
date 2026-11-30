@@ -135,7 +135,7 @@ We maintain **100% test coverage**. All contributions must include appropriate t
 ```javascript
 import { test, describe } from 'node:test';
 import { strict as assert } from 'node:assert';
-import { createShell } from '../dist/esm/index.js';
+import { createShell } from '../dist/index.js';
 
 describe('New Feature Tests', () => {
   test('should do something specific', async () => {

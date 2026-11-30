@@ -1,5 +1,5 @@
 import { performance } from 'perf_hooks';
-import { shell } from '../../dist/esm/index.js';
+import { shell } from '../../dist/index.js';
 import { writeFile, mkdir, rm } from 'fs/promises';
 import { join } from 'path';
 import { tmpdir } from 'os';
@@ -33,34 +33,22 @@ const mockShellJS = {
   async cp(source, dest) {
     const { copyFile } = await import('fs/promises');
     const start = performance.now();
-    try {
-      await copyFile(source, dest);
-      return { duration: performance.now() - start };
-    } catch (error) {
-      throw error;
-    }
+    await copyFile(source, dest);
+    return { duration: performance.now() - start };
   },
   
   async mkdir(path) {
     const { mkdir: fsMkdir } = await import('fs/promises');
     const start = performance.now();
-    try {
-      await fsMkdir(path, { recursive: true });
-      return { duration: performance.now() - start };
-    } catch (error) {
-      throw error;
-    }
+    await fsMkdir(path, { recursive: true });
+    return { duration: performance.now() - start };
   },
   
   async rm(path) {
     const { rm: fsRm } = await import('fs/promises');
     const start = performance.now();
-    try {
-      await fsRm(path, { recursive: true, force: true });
-      return { duration: performance.now() - start };
-    } catch (error) {
-      throw error;
-    }
+    await fsRm(path, { recursive: true, force: true });
+    return { duration: performance.now() - start };
   }
 };
 

@@ -201,3 +201,6 @@ Temporary Items
 .directory
 .Trash-*
 .nfs*
+# Build output
+dist/
+.shell-transaction-backups/

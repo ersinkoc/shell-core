@@ -3,7 +3,7 @@ import { strict as assert } from 'node:assert';
 import { join } from 'path';
 import { writeFile, mkdir, rm, readFile } from 'fs/promises';
 import { tmpdir } from 'os';
-import { createShell } from '../dist/esm/index.js';
+import { createShell } from '../dist/index.js';
 
 const testDir = join(tmpdir(), 'shell-text-test-' + Date.now());
 const shell = createShell({ silent: true });

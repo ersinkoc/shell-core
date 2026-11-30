@@ -122,7 +122,7 @@ export interface WatchOptions {
     readonly stabilityThreshold?: number;
     readonly pollInterval?: number;
   };
-  readonly ignored?: string | RegExp | ((path: string, stats?: any) => boolean);
+  readonly ignored?: string | readonly string[] | RegExp | ((path: string, stats?: any) => boolean);
   readonly atomic?: boolean;
 }
 
@@ -152,6 +152,8 @@ export interface CommandResult {
   readonly signal: string | null;
   readonly success: boolean;
   readonly duration: number;
+  /** True when the process was killed because it exceeded `timeout`. */
+  readonly timedOut?: boolean;
 }
 
 export interface FileInfo {
@@ -190,11 +192,13 @@ export interface IShellPlugin {
   readonly commands?: Record<string, CommandHandler>;
   readonly filters?: Record<string, FilterHandler>;
   readonly transformers?: Record<string, TransformHandler>;
-  install(shell: ShellCore): void;
-  uninstall(): void;
+  /** Optional hook called by `shell.use()`. */
+  install?(shell: ShellCore): void;
+  /** Optional hook called by `shell.unuse()`. */
+  uninstall?(): void;
 }
 
-export type CommandHandler = (...args: unknown[]) => Promise<unknown>;
+export type CommandHandler = (...args: any[]) => unknown;
 export type FilterHandler = (input: unknown) => boolean;
 export type TransformHandler = (...args: any[]) => any;
 

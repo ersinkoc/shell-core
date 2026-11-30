@@ -6,7 +6,7 @@
 import { EventEmitter } from 'events';
 import { watch, FSWatcher, Stats } from 'fs';
 import { readdir, stat } from 'fs/promises';
-import { join, resolve, relative, normalize } from 'path';
+import { join, resolve, relative } from 'path';
 
 import type { 
   WatchOptions, 
@@ -15,22 +15,13 @@ import type {
   ShellConfig 
 } from './types.js';
 import { ShellError } from './errors.js';
+import { compileGlob } from './glob.js';
 
 /**
- * Simple glob pattern matching function
- * Supports basic wildcards: * (any characters) and ** (directory traversal)
+ * Glob match used for `ignored` patterns (case-insensitive, as before).
  */
-function matchGlob(pattern: string, text: string): boolean {
-  // Convert glob pattern to regex
-  const regexPattern = pattern
-    .replace(/\./g, '\\.')
-    .replace(/\*\*/g, '___DOUBLE_STAR___')
-    .replace(/\*/g, '[^/\\\\]*')
-    .replace(/___DOUBLE_STAR___/g, '.*')
-    .replace(/\?/g, '[^/\\\\]');
-  
-  const regex = new RegExp(`^${regexPattern}$`, 'i');
-  return regex.test(text.replace(/\\/g, '/'));
+function matchGlob(pattern: string | readonly string[], text: string): boolean {
+  return compileGlob(pattern, { nocase: true })(text);
 }
 
 /**
@@ -69,15 +60,17 @@ export class FileWatcherImpl extends EventEmitter implements FileWatcher {
       ...options
     };
     
-    this.setupWatchers(Array.isArray(paths) ? paths : [paths]);
+    void this.setupWatchers(Array.isArray(paths) ? paths : [paths]);
   }
   
   private async setupWatchers(paths: string[]): Promise<void> {
     try {
       for (const path of paths) {
+        if (this.closed) return;
         await this.addPath(path);
       }
       
+      if (this.closed) return;
       this.isReady = true;
       this.emit('ready');
     } catch (error) {
@@ -122,7 +115,9 @@ export class FileWatcherImpl extends EventEmitter implements FileWatcher {
   }
   
   private async watchDirectory(dirPath: string): Promise<void> {
-    if (this.shouldIgnore(dirPath)) {
+    // close() may run while setup is still awaiting fs calls; never open new
+    // FSWatchers after that, or they keep the process alive forever.
+    if (this.closed || this.shouldIgnore(dirPath) || this.watchers.has(dirPath)) {
       return;
     }
     
@@ -135,7 +130,7 @@ export class FileWatcherImpl extends EventEmitter implements FileWatcher {
     watcher.on('change', (eventType, filename) => {
       if (filename) {
         const fullPath = join(dirPath, String(filename));
-        this.handleFileEvent(eventType as 'rename' | 'change', fullPath);
+        void this.handleFileEvent(eventType as 'rename' | 'change', fullPath);
       }
     });
     
@@ -189,7 +184,7 @@ export class FileWatcherImpl extends EventEmitter implements FileWatcher {
   }
   
   private async watchFile(filePath: string): Promise<void> {
-    if (this.shouldIgnore(filePath)) {
+    if (this.closed || this.shouldIgnore(filePath) || this.watchers.has(filePath)) {
       return;
     }
     
@@ -199,7 +194,7 @@ export class FileWatcherImpl extends EventEmitter implements FileWatcher {
     });
     
     watcher.on('change', (eventType) => {
-      this.handleFileEvent(eventType as 'rename' | 'change', filePath);
+      void this.handleFileEvent(eventType as 'rename' | 'change', filePath);
     });
     
     watcher.on('error', (error) => {
@@ -328,8 +323,11 @@ export class FileWatcherImpl extends EventEmitter implements FileWatcher {
     
     const relativePath = relative(this.options.cwd, path);
     
-    if (typeof this.options.ignored === 'string') {
-      return matchGlob(this.options.ignored, relativePath);
+    if (typeof this.options.ignored === 'string' || Array.isArray(this.options.ignored)) {
+      const patterns = (Array.isArray(this.options.ignored) ? this.options.ignored : [this.options.ignored]) as readonly string[];
+      // A pattern also ignores everything below a matching directory
+      // (`node_modules` ignores `node_modules/x/y.js`).
+      return patterns.some(pattern => matchGlob([pattern, `${pattern}/**`], relativePath));
     }
     
     if (this.options.ignored instanceof RegExp) {
@@ -490,7 +488,7 @@ export class HotReloader extends EventEmitter {
   
   public watch(paths: string | readonly string[], watchOptions: WatchOptions = {}): this {
     if (this.watcher) {
-      this.watcher.close();
+      void this.watcher.close();
     }
     
     const combinedOptions: WatchOptions = {

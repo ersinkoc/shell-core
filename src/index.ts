@@ -88,7 +88,8 @@ export {
 
 // Module exports for advanced usage
 export { FileSystemOperations } from './fs.js';
-export { ProcessOperations } from './process.js';
+export { ProcessOperations, type ParallelOptions } from './process.js';
+export { glob, expandBraces, type GlobOptions, type PathMatcherOptions } from './glob.js';
 export { 
   TextOperations,
   type SedOptions,
@@ -119,7 +120,7 @@ export {
 } from './transaction.js';
 
 // Version and metadata
-export const VERSION = '1.0.0';
+export const VERSION = '1.1.0';
 export const PACKAGE_NAME = '@oxog/shell-core';
 
 // Quick start examples in JSDoc
@@ -155,7 +156,8 @@ export const PACKAGE_NAME = '@oxog/shell-core';
  * import { shell } from '@oxog/shell-core';
  * 
  * // File pipeline
- * await shell.find('src/**\/*.ts')
+ * await shell.filePipeline()
+ *   .glob('src/**\/*.ts')
  *   .filterBySize(1000) // Files larger than 1KB
  *   .transform(async (file) => {
  *     // Process each file

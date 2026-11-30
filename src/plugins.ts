@@ -31,7 +31,10 @@ export class PluginManager {
 
     try {
       // Install plugin
-      plugin.install(this.shellInstance as any);
+      // install/uninstall hooks are optional for plain-object plugins.
+      if (typeof plugin.install === 'function') {
+        plugin.install(this.shellInstance as any);
+      }
       
       // Register commands
       if (plugin.commands) {
@@ -119,7 +122,9 @@ export class PluginManager {
       }
       
       // Uninstall plugin
-      plugin.uninstall();
+      if (typeof plugin.uninstall === 'function') {
+        plugin.uninstall();
+      }
       this.plugins.delete(pluginName);
     } catch (error) {
       throw new ShellError(
@@ -333,8 +338,19 @@ export abstract class BasePlugin implements IShellPlugin {
   }
 }
 
-// BUG-006 FIX: Example git plugin implementation with secure command execution
-// All commands now use spawn() with array arguments to prevent command injection
+/**
+ * Reject values that git would parse as options (e.g. `--upload-pack=<cmd>`),
+ * which would otherwise allow argument injection through remote/branch names.
+ */
+function gitRef(value: unknown, what: string): string {
+  if (typeof value !== 'string' || value.length === 0 || value.startsWith('-') || /[\0\r\n]/.test(value)) {
+    throw new ShellError(`Invalid git ${what}: ${String(value)}`, 'INVALID_OPERATION', `git.${what}`);
+  }
+  return value;
+}
+
+// Example git plugin. Commands use spawn() with argv arrays (no shell), option-like
+// remote/branch names are rejected and paths are passed after `--`.
 export class GitPlugin extends BasePlugin {
   public readonly name = 'git';
   public readonly version = '1.0.0';
@@ -349,7 +365,7 @@ export class GitPlugin extends BasePlugin {
     'git.add': async (files: string | string[] = '.'): Promise<string> => {
       if (!this.shell) throw new Error('Plugin not installed');
       const fileList = Array.isArray(files) ? files : [files];
-      const result = await this.shell.spawn('git', ['add', ...fileList]);
+      const result = await this.shell.spawn('git', ['add', '--', ...fileList]);
       return result.stdout;
     },
 
@@ -364,16 +380,16 @@ export class GitPlugin extends BasePlugin {
 
     'git.push': async (remote = 'origin', branch?: string): Promise<string> => {
       if (!this.shell) throw new Error('Plugin not installed');
-      const args = ['push', remote];
-      if (branch) args.push(branch);
+      const args = ['push', gitRef(remote, 'remote')];
+      if (branch) args.push(gitRef(branch, 'branch'));
       const result = await this.shell.spawn('git', args);
       return result.stdout;
     },
 
     'git.pull': async (remote = 'origin', branch?: string): Promise<string> => {
       if (!this.shell) throw new Error('Plugin not installed');
-      const args = ['pull', remote];
-      if (branch) args.push(branch);
+      const args = ['pull', gitRef(remote, 'remote')];
+      if (branch) args.push(gitRef(branch, 'branch'));
       const result = await this.shell.spawn('git', args);
       return result.stdout;
     },
@@ -383,9 +399,9 @@ export class GitPlugin extends BasePlugin {
       const args = ['branch'];
 
       if (options.delete && name) {
-        args.push(options.force ? '-D' : '-d', name);
+        args.push(options.force ? '-D' : '-d', gitRef(name, 'branch'));
       } else if (name) {
-        args.push(name);
+        args.push(gitRef(name, 'branch'));
       }
 
       const result = await this.shell.spawn('git', args);
@@ -396,7 +412,7 @@ export class GitPlugin extends BasePlugin {
       if (!this.shell) throw new Error('Plugin not installed');
       const args = ['checkout'];
       if (options.create) args.push('-b');
-      args.push(branch);
+      args.push(gitRef(branch, 'branch'));
       const result = await this.shell.spawn('git', args);
       return result.stdout;
     },
@@ -407,7 +423,11 @@ export class GitPlugin extends BasePlugin {
       if (options.oneline) args.push('--oneline');
       if (options.graph) args.push('--graph');
       if (options.all) args.push('--all');
-      if (options.limit) args.push(`-${options.limit}`);
+      if (options.limit) {
+        const limit = Math.floor(Number(options.limit));
+        if (!(limit > 0)) throw new ShellError(`Invalid git log limit: ${String(options.limit)}`, 'INVALID_OPERATION', 'git.log');
+        args.push(`-n${limit}`);
+      }
 
       const result = await this.shell.spawn('git', args);
       return result.stdout;
@@ -420,7 +440,7 @@ export class GitPlugin extends BasePlugin {
       if (options.stat) args.push('--stat');
       if (files) {
         const fileList = Array.isArray(files) ? files : [files];
-        args.push(...fileList);
+        args.push('--', ...fileList);
       }
 
       const result = await this.shell.spawn('git', args);
@@ -446,7 +466,7 @@ export class GitPlugin extends BasePlugin {
   }
 
   protected override onUninstall(): void {
-    if (this.shell && this.shell.git) {
+    if (this.shell?.git) {
       delete this.shell.git;
     }
   }

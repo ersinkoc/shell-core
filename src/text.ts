@@ -1,4 +1,4 @@
-import { readFile, writeFile } from 'fs/promises';
+import { open, readFile, writeFile } from 'fs/promises';
 import { createReadStream } from 'fs';
 import { createInterface } from 'readline';
 import type { GrepOptions } from './types.js';
@@ -36,6 +36,15 @@ export interface UniqOptions {
   readonly skipChars?: number;
 }
 
+/**
+ * Copy of `regex` without the stateful `g`/`y` flags. RegExp#test() on a global
+ * regex advances `lastIndex`, which made every other matching line be skipped.
+ */
+export function statelessRegex(regex: RegExp, extraFlags = ''): RegExp {
+  const flags = new Set((regex.flags + extraFlags).replace(/[gy]/g, ''));
+  return new RegExp(regex.source, [...flags].join(''));
+}
+
 export class TextOperations {
   public async grep(
     pattern: string | RegExp,
@@ -50,7 +59,7 @@ export class TextOperations {
           pattern, 
           `${options.ignoreCase ? 'i' : ''}${options.multiline ? 'ms' : 'm'}`
         )
-      : pattern;
+      : statelessRegex(pattern, options.ignoreCase ? 'i' : '');
 
     for (const file of fileList) {
       const resolvedFile = resolvePath(file);
@@ -68,7 +77,9 @@ export class TextOperations {
         continue;
       }
 
-      const fileResults = await this.grepFile(resolvedFile, regex, options);
+      // maxMatches is a total across all files, not a per-file limit.
+      const remaining = options.maxMatches && !options.count ? options.maxMatches - results.length : undefined;
+      const fileResults = await this.grepFile(resolvedFile, regex, remaining ? { ...options, maxMatches: remaining } : options);
       results.push(...fileResults);
       
       if (options.maxMatches && results.length >= options.maxMatches) {
@@ -86,7 +97,7 @@ export class TextOperations {
       if (options.multiline) {
         // For multiline patterns, read entire file
         const content = await readFile(file, 'utf-8');
-        const matches = content.match(new RegExp(regex.source, regex.flags + 'g')) || [];
+        const matches = content.match(new RegExp(regex.source, statelessRegex(regex).flags + 'g')) || [];
         
         if (options.count) {
           results.push(`${file}:${matches.length}`);
@@ -215,9 +226,7 @@ export class TextOperations {
 
     try {
       if (options.bytes) {
-        const content = await readFile(resolvedFile);
-        const chunk = content.subarray(0, options.bytes);
-        return [chunk.toString('utf-8')];
+        return [(await readRange(resolvedFile, 0, options.bytes)).toString('utf-8')];
       }
 
       const fileStream = createReadStream(resolvedFile);
@@ -227,11 +236,15 @@ export class TextOperations {
       });
 
       let count = 0;
-      for await (const line of rl) {
-        if (count >= lines) break;
-        results.push(line);
-        count++;
+      if (lines > 0) {
+        for await (const line of rl) {
+          results.push(line);
+          count++;
+          if (count >= lines) break;
+        }
       }
+      rl.close();
+      fileStream.destroy();
     } catch (error) {
       throw ShellError.fromNodeError(error as NodeJS.ErrnoException, 'head', resolvedFile);
     }
@@ -255,19 +268,14 @@ export class TextOperations {
     const lines = options.lines ?? 10;
 
     try {
+      const fileInfo = await getFileInfo(resolvedFile);
+
       if (options.bytes) {
-        const fileInfo = await getFileInfo(resolvedFile);
         const start = Math.max(0, fileInfo.size - options.bytes);
-        const content = await readFile(resolvedFile);
-        const chunk = content.subarray(start);
-        return [chunk.toString('utf-8')];
+        return [(await readRange(resolvedFile, start, fileInfo.size - start)).toString('utf-8')];
       }
 
-      const content = await readFile(resolvedFile, 'utf-8');
-      const allLines = content.split('\n');
-      const startIndex = Math.max(0, allLines.length - lines);
-      
-      return allLines.slice(startIndex);
+      return await tailLines(resolvedFile, fileInfo.size, lines);
     } catch (error) {
       throw ShellError.fromNodeError(error as NodeJS.ErrnoException, 'tail', resolvedFile);
     }
@@ -306,7 +314,7 @@ export class TextOperations {
       // Fisher-Yates shuffle
       for (let i = lines.length - 1; i > 0; i--) {
         const j = Math.floor(Math.random() * (i + 1));
-        [lines[i], lines[j]] = [lines[j]!, lines[i]!];
+        [lines[i], lines[j]] = [lines[j], lines[i]];
       }
       return lines;
     }
@@ -497,13 +505,13 @@ export class TextOperations {
             }
 
             for (let i = start; i <= end && i < fields.length; i++) {
-              if (i >= 0) selectedFields.push(fields[i]!);
+              if (i >= 0) selectedFields.push(fields[i]);
             }
           } else {
             const index = parseInt(range, 10) - 1;
             // Validate parsed number
             if (!isNaN(index) && index >= 0 && index < fields.length) {
-              selectedFields.push(fields[index]!);
+              selectedFields.push(fields[index]);
             }
           }
         }
@@ -527,13 +535,13 @@ export class TextOperations {
             }
 
             for (let i = start; i <= end && i < line.length; i++) {
-              if (i >= 0) selectedChars.push(line[i]!);
+              if (i >= 0) selectedChars.push(line[i]);
             }
           } else {
             const index = parseInt(range, 10) - 1;
             // Validate parsed number
             if (!isNaN(index) && index >= 0 && index < line.length) {
-              selectedChars.push(line[index]!);
+              selectedChars.push(line[index]);
             }
           }
         }
@@ -546,4 +554,49 @@ export class TextOperations {
 
     return results;
   }
+}
+
+/** Read `length` bytes starting at `position` without loading the whole file. */
+async function readRange(file: string, position: number, length: number): Promise<Buffer> {
+  const handle = await open(file, 'r');
+  try {
+    const buffer = Buffer.alloc(Math.max(0, length));
+    let offset = 0;
+    while (offset < buffer.length) {
+      const { bytesRead } = await handle.read(buffer, offset, buffer.length - offset, position + offset);
+      if (bytesRead === 0) break;
+      offset += bytesRead;
+    }
+    return buffer.subarray(0, offset);
+  } finally {
+    await handle.close();
+  }
+}
+
+/**
+ * Last `count` lines of a file, reading backwards in chunks so large files are not
+ * loaded into memory. A trailing newline terminates the last line; it does not
+ * start an extra empty one (`tail -n 2` of "a\nb\nc\n" is ["b", "c"]).
+ */
+async function tailLines(file: string, size: number, count: number): Promise<string[]> {
+  if (count <= 0 || size === 0) return [];
+  const chunkSize = 64 * 1024;
+  const chunks: Buffer[] = [];
+  let position = size;
+  let newlines = 0;
+
+  while (position > 0 && newlines <= count) {
+    const start = Math.max(0, position - chunkSize);
+    const chunk = await readRange(file, start, position - start);
+    chunks.unshift(chunk);
+    for (let i = 0; i < chunk.length; i++) {
+      if (chunk[i] === 0x0a) newlines++;
+    }
+    position = start;
+  }
+
+  let text = Buffer.concat(chunks).toString('utf-8');
+  if (text.endsWith('\n')) text = text.slice(0, -1);
+  const lines = text.split('\n').map(line => (line.endsWith('\r') ? line.slice(0, -1) : line));
+  return lines.slice(-count);
 }

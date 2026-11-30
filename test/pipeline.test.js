@@ -3,7 +3,7 @@ import { strict as assert } from 'node:assert';
 import { join } from 'path';
 import { writeFile, mkdir, rm, readFile, stat } from 'fs/promises';
 import { tmpdir } from 'os';
-import { createShell } from '../dist/esm/index.js';
+import { createShell } from '../dist/index.js';
 
 const testDir = join(tmpdir(), 'shell-pipeline-test-' + Date.now());
 const shell = createShell({ silent: true });
@@ -546,7 +546,6 @@ describe('Pipeline System Tests', () => {
   test('should handle pipeline with progress tracking', async () => {
     await mkdir(testDir, { recursive: true });
     
-    const files = [];
     const filePaths = [];
     
     // Create 10 test files
@@ -581,7 +580,6 @@ describe('Pipeline System Tests', () => {
   test('should handle parallel pipeline execution', async () => {
     await mkdir(testDir, { recursive: true });
     
-    const files = [];
     const filePaths = [];
     
     // Create test files

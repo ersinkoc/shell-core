@@ -14,7 +14,9 @@ import type {
   GrepOptions,
   WatchOptions,
   FileWatcher,
-  TransactionOptions
+  TransactionOptions,
+  RetryOptions,
+  FileInfo
 } from './types.js';
 import { FileSystemOperations } from './fs.js';
 import { ProcessOperations } from './process.js';
@@ -23,8 +25,11 @@ import { PluginManager } from './plugins.js';
 import { Pipeline, FilePipeline, TextPipeline, type PipelineOptions } from './pipeline.js';
 import { createWatcher } from './watch.js';
 import { Transaction, createTransactionManager, type TransactionManager } from './transaction.js';
-// import { ShellError } from './errors.js';
-import { globalPathCache } from './utils.js';
+import { ShellError } from './errors.js';
+import { globalPathCache, getFileInfo, resolvePath, validatePath } from './utils.js';
+import { glob as globFiles, type GlobOptions } from './glob.js';
+import { mkdir as fsMkdir, readFile as fsReadFile, writeFile as fsWriteFile } from 'fs/promises';
+import { dirname } from 'path';
 
 export class Shell extends EventEmitter implements ShellCore {
   private config: ShellConfig = {
@@ -88,43 +93,93 @@ export class Shell extends EventEmitter implements ShellCore {
     this.emit('configChanged', this.config);
   }
 
+  /**
+   * Retry policy derived from `config.retries` for file-system operations. Only
+   * transient errors (EBUSY, EMFILE, ENFILE, ENOSPC, TIMEOUT, ...) are retried;
+   * deterministic failures such as ENOENT or EACCES fail immediately.
+   */
+  private defaultRetry(): RetryOptions | undefined {
+    const attempts = this.config.retries ?? 0;
+    if (!(attempts > 0)) return undefined;
+    return {
+      attempts,
+      delay: 1000,
+      backoff: 2,
+      shouldRetry: (error: Error) => error instanceof ShellError && error.recoverable
+    };
+  }
+
   public getConfig(): Readonly<ShellConfig> {
     return { ...this.config };
   }
 
   // Plugin management
   public use(plugin: IShellPlugin): void {
+    const namespaced = Object.entries(plugin.commands ?? {})
+      .map(([fullName, handler]) => ({ fullName, handler, parts: fullName.split('.') }))
+      .filter(entry => entry.parts.length === 2);
+
+    // Validate every namespace before the plugin is installed, so a rejected
+    // plugin leaves no partial state behind.
+    for (const { fullName, parts } of namespaced) {
+      this.pluginNamespace(parts[0], parts[1], fullName, false);
+    }
+
     this.plugins.use(plugin);
     
     // Attach plugin commands to shell with namespace support
-    if (plugin.commands) {
-      for (const [fullName, handler] of Object.entries(plugin.commands)) {
-        const parts = fullName.split('.');
-        if (parts.length === 2) {
-          const [namespace, method] = parts;
-          // Create namespace if it doesn't exist
-          if (!this[namespace]) {
-            this[namespace] = {};
-          }
-          // Attach the command method
-          this[namespace][method] = handler.bind(plugin);
-        }
-      }
+    for (const { fullName, handler, parts } of namespaced) {
+      const target = this.pluginNamespace(parts[0], parts[1], fullName, true);
+      target[parts[1]] = handler.bind(plugin);
     }
     
     this.emit('pluginInstalled', plugin.name);
   }
 
+  /**
+   * Returns (creating if needed) the plain object that holds a plugin namespace's
+   * commands. Names that would reach the prototype chain or overwrite built-in
+   * Shell members (`__proto__`, `constructor`, `copy`, ...) are rejected.
+   */
+  private pluginNamespace(namespace: string, method: string, fullName: string, create: boolean): Record<string, unknown> {
+    const forbidden = ['__proto__', 'constructor', 'prototype'];
+    const self = this as unknown as Record<string, unknown>;
+    const existing = Object.prototype.hasOwnProperty.call(self, namespace) ? self[namespace] : undefined;
+
+    if (
+      !namespace ||
+      !method ||
+      forbidden.includes(namespace) ||
+      forbidden.includes(method) ||
+      (existing === undefined && namespace in self) ||
+      (existing !== undefined && (typeof existing !== 'object' || existing === null))
+    ) {
+      throw new ShellError(
+        `Plugin command '${fullName}' uses a reserved namespace '${namespace}'`,
+        'PLUGIN_ERROR',
+        'use'
+      );
+    }
+
+    if (existing === undefined) {
+      if (!create) return {};
+      const created: Record<string, unknown> = Object.create(null);
+      self[namespace] = created;
+      return created;
+    }
+    return existing as Record<string, unknown>;
+  }
+
   public unuse(pluginName: string): void {
     // Get plugin before uninstalling to clean up commands
     const plugin = this.plugins.getPlugin(pluginName);
-    if (plugin && plugin.commands) {
+    if (plugin?.commands) {
       // Remove plugin commands from shell namespaces
       for (const [fullName] of Object.entries(plugin.commands)) {
         const parts = fullName.split('.');
         if (parts.length === 2) {
           const [namespace, method] = parts;
-          if (this[namespace] && this[namespace][method]) {
+          if (this[namespace]?.[method]) {
             delete this[namespace][method];
             // Remove namespace if empty
             if (Object.keys(this[namespace]).length === 0) {
@@ -155,11 +210,7 @@ export class Shell extends EventEmitter implements ShellCore {
   public async copy(source: string, dest: string, options?: CopyOptions): Promise<void> {
     const mergedOptions = {
       ...options,
-      retry: options?.retry ?? (this.config.retries ? { 
-        attempts: this.config.retries, 
-        delay: 1000, 
-        backoff: 2 
-      } : undefined)
+      retry: options?.retry ?? this.defaultRetry()
     };
 
     try {
@@ -176,11 +227,7 @@ export class Shell extends EventEmitter implements ShellCore {
   public async move(source: string, dest: string, options?: MoveOptions): Promise<void> {
     const mergedOptions = {
       ...options,
-      retry: options?.retry ?? (this.config.retries ? { 
-        attempts: this.config.retries, 
-        delay: 1000, 
-        backoff: 2 
-      } : undefined)
+      retry: options?.retry ?? this.defaultRetry()
     };
 
     try {
@@ -197,11 +244,7 @@ export class Shell extends EventEmitter implements ShellCore {
     const mergedOptions = {
       trash: this.config.trash,
       ...options,
-      retry: options?.retry ?? (this.config.retries ? { 
-        attempts: this.config.retries, 
-        delay: 1000, 
-        backoff: 2 
-      } : undefined)
+      retry: options?.retry ?? this.defaultRetry()
     };
 
     try {
@@ -218,11 +261,7 @@ export class Shell extends EventEmitter implements ShellCore {
     const mergedOptions = {
       recursive: true,
       ...options,
-      retry: options?.retry ?? (this.config.retries ? { 
-        attempts: this.config.retries, 
-        delay: 1000, 
-        backoff: 2 
-      } : undefined)
+      retry: options?.retry ?? this.defaultRetry()
     };
 
     try {
@@ -238,11 +277,7 @@ export class Shell extends EventEmitter implements ShellCore {
   public async touch(path: string, options?: TouchOptions): Promise<void> {
     const mergedOptions = {
       ...options,
-      retry: options?.retry ?? (this.config.retries ? { 
-        attempts: this.config.retries, 
-        delay: 1000, 
-        backoff: 2 
-      } : undefined)
+      retry: options?.retry ?? this.defaultRetry()
     };
 
     try {
@@ -252,6 +287,47 @@ export class Shell extends EventEmitter implements ShellCore {
       this.emit('error', error);
       if (this.config.fatal) throw error;
     }
+  }
+
+  /** Read a file (utf8 by default). Errors are reported like the other file operations. */
+  public async readFile(path: string, encoding: BufferEncoding = 'utf8'): Promise<string> {
+    const resolved = resolvePath(path);
+    validatePath(resolved, 'readFile');
+    try {
+      return await fsReadFile(resolved, { encoding });
+    } catch (error) {
+      const shellError = ShellError.fromNodeError(error as NodeJS.ErrnoException, 'readFile', resolved);
+      this.emit('error', shellError);
+      throw shellError;
+    }
+  }
+
+  /** Write a file, creating missing parent directories. */
+  public async writeFile(path: string, content: string | Uint8Array, encoding: BufferEncoding = 'utf8'): Promise<void> {
+    const resolved = resolvePath(path);
+    validatePath(resolved, 'writeFile');
+    try {
+      await fsMkdir(dirname(resolved), { recursive: true });
+      await fsWriteFile(resolved, content, typeof content === 'string' ? { encoding } : undefined);
+      this.emit('operationComplete', { operation: 'writeFile', path: resolved });
+    } catch (error) {
+      const shellError = ShellError.fromNodeError(error as NodeJS.ErrnoException, 'writeFile', resolved);
+      this.emit('error', shellError);
+      throw shellError;
+    }
+  }
+
+  /** File information (size, type, mode, timestamps). Symlinks are followed unless `followSymlinks` is false. */
+  public async stat(path: string, options: { followSymlinks?: boolean } = {}): Promise<FileInfo> {
+    return await getFileInfo(path, options.followSymlinks ?? true);
+  }
+
+  /**
+   * Find files matching glob pattern(s) (`*`, `?`, `**`, `{a,b}`), relative to
+   * `config.cwd` unless `options.cwd` is given. See {@link GlobOptions}.
+   */
+  public async glob(patterns: string | readonly string[], options: GlobOptions = {}): Promise<string[]> {
+    return await globFiles(patterns, { cwd: this.config.cwd, ...options });
   }
 
   // Process operations
@@ -265,11 +341,9 @@ export class Shell extends EventEmitter implements ShellCore {
       shell: this.config.shell,
       silent: this.config.silent,
       ...options,
-      retry: options?.retry ?? (this.config.retries ? { 
-        attempts: this.config.retries, 
-        delay: 1000, 
-        backoff: 2 
-      } : undefined)
+      // Commands are not idempotent: they are only re-run when the caller asks for it
+      // explicitly. A non-zero exit is returned as `{ success: false, code }`.
+      retry: options?.retry
     };
 
     try {
@@ -293,11 +367,7 @@ export class Shell extends EventEmitter implements ShellCore {
       shell: false, // spawn defaults to false unless explicitly set
       silent: this.config.silent,
       ...options,
-      retry: options?.retry ?? (this.config.retries ? { 
-        attempts: this.config.retries, 
-        delay: 1000, 
-        backoff: 2 
-      } : undefined)
+      retry: options?.retry
     };
 
     try {
@@ -329,7 +399,16 @@ export class Shell extends EventEmitter implements ShellCore {
   ): Promise<CommandResult[]> {
     const mergedOptions = {
       concurrency: this.config.parallel,
-      ...options
+      ...options,
+      execOptions: {
+        cwd: this.config.cwd,
+        env: this.config.env,
+        timeout: this.config.timeout,
+        maxBuffer: this.config.maxBuffer,
+        encoding: this.config.encoding,
+        shell: this.config.shell,
+        silent: this.config.silent
+      }
     };
 
     try {
@@ -530,7 +609,11 @@ export class Shell extends EventEmitter implements ShellCore {
     try {
       const result = await fn(tx);
       
-      if (!options?.autoCommit) {
+      // Commit unless the callback already committed or rolled back itself.
+      // (Previously `autoCommit: true` skipped the commit entirely, leaving the
+      // transaction open and its backups on disk.)
+      const state = tx.getState();
+      if (state === 'pending' || state === 'running' || state === 'timedout') {
         await tx.commit();
       }
       

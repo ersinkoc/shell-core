@@ -1,11 +1,26 @@
 import { exec as nodeExec, spawn as nodeSpawn } from 'child_process';
-import { promisify } from 'util';
-// import { platform } from 'os';
+import { constants as osConstants } from 'os';
+import { access, constants as fsConstants, stat } from 'fs/promises';
+import { delimiter, extname, isAbsolute, join } from 'path';
 import type { ExecOptions, SpawnOptions, CommandResult } from './types.js';
 import { ShellError, withRetry } from './errors.js';
 import { resolvePath, isWindows } from './utils.js';
 
-const execAsync = promisify(nodeExec);
+/**
+ * Shell-style exit status for a process terminated by a signal (128 + signal number).
+ */
+function signalExitCode(signal: string): number {
+  const number = (osConstants.signals as Record<string, number | undefined>)[signal];
+  return 128 + (number ?? 0);
+}
+
+/** Options accepted by {@link ProcessOperations.parallel}. */
+export interface ParallelOptions {
+  readonly concurrency?: number;
+  readonly failFast?: boolean;
+  /** Defaults applied to every command (string commands and `{ command, args }` entries). */
+  readonly execOptions?: ExecOptions;
+}
 
 export class ProcessOperations {
   public async exec(command: string, options: ExecOptions = {}): Promise<CommandResult> {
@@ -36,7 +51,7 @@ export class ProcessOperations {
     }
   }
 
-  private async execImpl(command: string, options: ExecOptions, startTime: number): Promise<CommandResult> {
+  private execImpl(command: string, options: ExecOptions, startTime: number): Promise<CommandResult> {
     const execOptions = {
       cwd: options.cwd ? resolvePath(options.cwd) : process.cwd(),
       env: { ...process.env, ...options.env },
@@ -48,79 +63,70 @@ export class ProcessOperations {
       windowsHide: isWindows() ? true : undefined
     };
 
-    try {
-      const result = await execAsync(command, execOptions as any);
-      const duration = Date.now() - startTime;
-      
-      if (!options.silent) {
-        if (result.stdout) process.stdout.write(result.stdout);
-        if (result.stderr) process.stderr.write(result.stderr);
-      }
+    return new Promise<CommandResult>((resolve, reject) => {
+      const child = nodeExec(command, execOptions as any, (error, rawStdout, rawStderr) => {
+        const duration = Date.now() - startTime;
+        const stdout = (rawStdout || '').toString();
+        const stderr = (rawStderr || '').toString();
 
-      return {
-        stdout: (result.stdout || '').toString(),
-        stderr: (result.stderr || '').toString(),
-        code: 0,
-        signal: null,
-        success: true,
-        duration
-      };
-    } catch (error) {
-      // BUG-007 FIX: Properly handle type confusion between error codes (strings) and exit codes (numbers)
-      const nodeError = error as NodeJS.ErrnoException & {
-        stdout?: string;
-        stderr?: string;
-        code?: number | string;  // Can be both!
-        signal?: string;
-      };
+        if (!options.silent) {
+          if (stdout) process.stdout.write(stdout);
+          if (stderr) process.stderr.write(stderr);
+        }
 
-      const duration = Date.now() - startTime;
-      const stdout = nodeError.stdout || '';
-      const stderr = nodeError.stderr || '';
+        if (!error) {
+          resolve({ stdout, stderr, code: 0, signal: null, success: true, duration });
+          return;
+        }
 
-      // Distinguish between error code (string) and exit code (number)
-      const errorCode = typeof nodeError.code === 'string' ? nodeError.code : undefined;
-      const exitCode = typeof nodeError.code === 'number' ? nodeError.code : 1;
-      const signal = nodeError.signal || null;
+        // child_process reports the exit status as a number in `code`, spawn/OS
+        // failures as a string (ENOENT, ERR_CHILD_PROCESS_STDIO_MAXBUFFER, ...),
+        // and termination by a signal as `code: null` with `signal` set.
+        const nodeError = error as unknown as Omit<NodeJS.ErrnoException, 'code'> & { code?: number | string | null; signal?: NodeJS.Signals | null; killed?: boolean };
+        const asErrno = error as unknown as NodeJS.ErrnoException;
 
-      if (!options.silent) {
-        if (stdout) process.stdout.write(stdout);
-        if (stderr) process.stderr.write(stderr);
-      }
+        if (typeof nodeError.code === 'number') {
+          resolve({ stdout, stderr, code: nodeError.code, signal: null, success: false, duration });
+          return;
+        }
 
-      const result: CommandResult = {
-        stdout,
-        stderr,
-        code: exitCode,
-        signal,
-        success: false,
-        duration
-      };
+        if (typeof nodeError.code === 'string') {
+          if (nodeError.code === 'ENOENT') {
+            reject(new ShellError(
+              `Command not found: ${command}`,
+              'ENOENT',
+              'exec',
+              undefined,
+              undefined,
+              undefined,
+              { command, stdout, stderr, duration }
+            ));
+          } else {
+            reject(ShellError.fromNodeError(asErrno, 'exec'));
+          }
+          return;
+        }
 
-      // Handle different error types
-      if (errorCode === 'ENOENT') {
-        throw new ShellError(
-          `Command not found: ${command}`,
-          'ENOENT',
-          'exec',
-          undefined,
-          undefined,
-          undefined,
-          { command, ...result }
-        );
-      } else if (errorCode === 'ETIMEOUT') {
-        throw ShellError.timeout('exec', options.timeout ?? 30000);
-      } else if (typeof nodeError.code === 'number' && nodeError.code !== 0) {
-        // Return the result for non-zero exit codes
-        return result;
-      } else if (errorCode) {
-        // Other error codes (EACCES, etc.) should throw
-        throw ShellError.fromNodeError(nodeError, 'exec');
-      } else {
-        // Unknown error
-        throw ShellError.fromNodeError(nodeError, 'exec');
-      }
-    }
+        if (nodeError.signal) {
+          resolve({
+            stdout,
+            stderr,
+            code: signalExitCode(nodeError.signal),
+            signal: nodeError.signal,
+            success: false,
+            duration,
+            timedOut: Boolean(nodeError.killed && execOptions.timeout > 0 && duration >= execOptions.timeout)
+          });
+          return;
+        }
+
+        reject(ShellError.fromNodeError(asErrno, 'exec'));
+      });
+
+      // Nothing can be written to the child through this API, so close its stdin:
+      // commands that read stdin (cat, sort, ...) would otherwise wait forever.
+      child.stdin?.end();
+    });
   }
 
   public async spawn(
@@ -198,27 +204,44 @@ export class ProcessOperations {
       }
 
       const child = nodeSpawn(actualCommand, actualArgs, spawnOptions as any);
-      
+
       let stdout = '';
       let stderr = '';
+      let timedOut = false;
       let timeoutHandle: NodeJS.Timeout | undefined;
+      let killHandle: NodeJS.Timeout | undefined;
+      const clearTimers = (): void => {
+        if (timeoutHandle) clearTimeout(timeoutHandle);
+        if (killHandle) clearTimeout(killHandle);
+      };
 
-      // Set up timeout
-      if (options.timeout) {
+      // Set up timeout: send killSignal (default SIGTERM), then SIGKILL after a grace
+      // period if the process is still running (it may ignore SIGTERM).
+      if (options.timeout && options.timeout > 0) {
         timeoutHandle = setTimeout(() => {
-          child.kill('SIGTERM');
-          setTimeout(() => {
-            if (!child.killed) {
+          timedOut = true;
+          child.kill(options.killSignal ?? 'SIGTERM');
+          killHandle = setTimeout(() => {
+            if (child.exitCode === null && child.signalCode === null) {
               child.kill('SIGKILL');
             }
-          }, 5000); // Grace period before SIGKILL
+          }, 5000);
+          killHandle.unref();
         }, options.timeout);
       }
 
-      // Handle input if provided
-      if (options.input && child.stdin) {
-        child.stdin.write(options.input);
-        child.stdin.end();
+      // Handle input if provided; otherwise close stdin so commands that read it
+      // (cat, sort, ...) see EOF instead of waiting forever.
+      if (child.stdin) {
+        child.stdin.on('error', () => {
+          // EPIPE when the child exits without reading its input; the exit status
+          // is reported through 'close'.
+        });
+        if (options.input !== undefined) {
+          child.stdin.end(options.input);
+        } else {
+          child.stdin.end();
+        }
       }
 
       // Handle stdout
@@ -245,18 +268,18 @@ export class ProcessOperations {
 
       // Handle process completion
       child.on('close', (code, signal) => {
-        if (timeoutHandle) {
-          clearTimeout(timeoutHandle);
-        }
+        clearTimers();
 
         const duration = Date.now() - startTime;
+        const exitCode = typeof code === 'number' ? code : signal ? signalExitCode(signal) : 1;
         const result: CommandResult = {
           stdout,
           stderr,
-          code: code ?? 0,
+          code: exitCode,
           signal: signal || null,
           success: code === 0,
-          duration
+          duration,
+          ...(timedOut ? { timedOut: true } : {})
         };
 
         resolve(result);
@@ -264,9 +287,7 @@ export class ProcessOperations {
 
       // Handle errors
       child.on('error', (error) => {
-        if (timeoutHandle) {
-          clearTimeout(timeoutHandle);
-        }
+        clearTimers();
 
         const nodeError = error as NodeJS.ErrnoException;
         
@@ -287,101 +308,115 @@ export class ProcessOperations {
     });
   }
 
+  /**
+   * Locate an executable on PATH (like `which`/`where`). Implemented in-process:
+   * the name is never passed to a shell, so it cannot inject commands.
+   */
   public async which(command: string): Promise<string | null> {
-    if (!command || typeof command !== 'string') {
+    if (!command || typeof command !== 'string' || /[\0\r\n]/.test(command)) {
       return null;
     }
 
-    // Use built-in where/which command for better performance
-    try {
-      const result = await this.exec(
-        isWindows() 
-          ? `where ${command}` 
-          : `which ${command}`,
-        { silent: true, timeout: 2000 }
-      );
-      
-      if (result.success && result.stdout.trim()) {
-        // Return the first match
-        const lines = result.stdout.trim().split('\n');
-        return lines[0].trim();
+    const windows = isWindows();
+    const extensions = windows
+      ? ['', ...(process.env.PATHEXT ?? '.COM;.EXE;.BAT;.CMD').split(';').filter(Boolean)]
+      : [''];
+    const hasExtension = windows && extname(command) !== '';
+
+    const candidatesFor = (base: string): string[] =>
+      hasExtension ? [base] : extensions.map(ext => base + ext);
+
+    const isExecutableFile = async (file: string): Promise<boolean> => {
+      try {
+        const info = await stat(file);
+        if (!info.isFile()) return false;
+        if (windows) return true;
+        await access(file, fsConstants.X_OK);
+        return true;
+      } catch {
+        return false;
       }
-    } catch {
-      // Command not found
+    };
+
+    // A name containing a path separator is checked directly, as `which` does.
+    if (command.includes('/') || (windows && command.includes('\\'))) {
+      const base = isAbsolute(command) ? command : resolvePath(command);
+      for (const candidate of candidatesFor(base)) {
+        if (await isExecutableFile(candidate)) return candidate;
+      }
+      return null;
     }
-    
+
+    const dirs = (process.env.PATH ?? process.env.Path ?? '').split(delimiter).filter(Boolean);
+    if (windows) dirs.unshift(process.cwd());
+
+    for (const dir of dirs) {
+      for (const candidate of candidatesFor(join(dir, command))) {
+        if (await isExecutableFile(candidate)) return candidate;
+      }
+    }
+
     return null;
   }
 
+  /**
+   * Run commands with bounded concurrency. Results keep the input order.
+   * With `failFast`, the first failure (thrown error or non-zero exit) rejects the
+   * returned promise and no further commands are started.
+   */
   public async parallel(
     commands: readonly string[] | readonly { command: string; args?: readonly string[]; options?: SpawnOptions }[],
-    options: { concurrency?: number; failFast?: boolean } = {}
+    options: ParallelOptions = {}
   ): Promise<CommandResult[]> {
-    const concurrency = options.concurrency ?? 4;
+    const concurrency = Math.max(1, Math.floor(options.concurrency ?? 4) || 1);
     const failFast = options.failFast ?? false;
-    
+    const defaults = options.execOptions ?? {};
+
     if (commands.length === 0) {
       return [];
     }
 
-    const results: CommandResult[] = [];
-    const errors: Error[] = [];
-    let completed = 0;
+    const results: CommandResult[] = new Array(commands.length);
+    let next = 0;
+    let failure: Error | undefined;
 
-    return new Promise((resolve, reject) => {
-      let running = 0;
-      let index = 0;
-
-      const executeNext = async (): Promise<void> => {
-        if (index >= commands.length || (failFast && errors.length > 0)) {
-          return;
-        }
-
-        const currentIndex = index++;
-        const cmd = commands[currentIndex]!;
-        running++;
+    const worker = async (): Promise<void> => {
+      while (next < commands.length && !(failFast && failure)) {
+        const currentIndex = next++;
+        const cmd = commands[currentIndex];
 
         try {
-          const result = typeof cmd === 'string' 
-            ? await this.exec(cmd)
-            : await this.spawn(cmd.command, cmd.args, cmd.options);
-          
+          const result = typeof cmd === 'string'
+            ? await this.exec(cmd, defaults)
+            : await this.spawn(cmd.command, cmd.args, { ...defaults, ...cmd.options });
+
           results[currentIndex] = result;
-          
-          if (!result.success && failFast) {
-            errors.push(ShellError.commandFailed(
+
+          if (!result.success && failFast && !failure) {
+            failure = ShellError.commandFailed(
               typeof cmd === 'string' ? cmd : cmd.command,
               result.code,
               result.stderr
-            ));
+            );
           }
         } catch (error) {
-          errors.push(error as Error);
           if (failFast) {
-            reject(errors[0]);
-            return;
-          }
-        } finally {
-          running--;
-          completed++;
-          
-          if (completed === commands.length) {
-            if (errors.length > 0 && failFast) {
-              reject(errors[0]);
-            } else {
-              resolve(results);
-            }
-          } else if (running < concurrency) {
-            void executeNext();
+            failure ??= error as Error;
+          } else {
+            throw error;
           }
         }
-      };
-
-      // Start initial batch
-      for (let i = 0; i < Math.min(concurrency, commands.length); i++) {
-        void executeNext();
       }
-    });
+    };
+
+    const workers = Array.from({ length: Math.min(concurrency, commands.length) }, () => worker());
+    await Promise.all(workers);
+
+    if (failure) {
+      throw failure;
+    }
+
+    return results;
   }
 
   public async kill(pid: number, signal: NodeJS.Signals = 'SIGTERM'): Promise<boolean> {
@@ -397,19 +432,26 @@ export class ProcessOperations {
     }
   }
 
+  /**
+   * Signal every process with the given name (`pkill` / `taskkill`). The name is
+   * passed as a single argv entry, never through a shell.
+   * Returns 1 when at least one process was signalled, otherwise 0.
+   */
   public async killall(processName: string, signal: NodeJS.Signals = 'SIGTERM'): Promise<number> {
-    // BUG-009 FIX: Properly handle signal names with or without 'SIG' prefix
+    if (!processName || typeof processName !== 'string') {
+      return 0;
+    }
+
+    // Accept signal names with or without the 'SIG' prefix
     const signalName = signal.toString().startsWith('SIG')
-      ? signal.toString().substring(3)  // Remove 'SIG' prefix
+      ? signal.toString().substring(3)
       : signal.toString();
 
-    const command = isWindows()
-      ? `taskkill /F /IM "${processName}"`
-      : `pkill -${signalName} "${processName}"`;
-
     try {
-      const result = await this.exec(command, { silent: true });
-      return result.success ? 1 : 0; // Simplified count
+      const result = isWindows()
+        ? await this.spawn('taskkill', ['/F', '/IM', processName], { silent: true })
+        : await this.spawn('pkill', [`-${signalName}`, '--', processName], { silent: true });
+      return result.success ? 1 : 0;
     } catch {
       return 0;
     }
