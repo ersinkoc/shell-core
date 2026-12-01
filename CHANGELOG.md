@@ -5,6 +5,39 @@ All notable changes to @oxog/shell-core will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+- `engines.node` is now `>=18` (was `>=16.0.0`); Node 16 is end-of-life and no longer tested.
+- `"sideEffects": false` is declared, so bundlers can drop unused exports.
+- The CommonJS build (`dist/index.cjs`) now starts with `"use strict"`, like the ESM build
+  (which is strict by definition), because the sources are now compiled with `strict`.
+- Type declarations (no runtime change):
+  - `Transaction`, `TransactionManager` and `createTransactionManager()` take `shell: unknown`
+    instead of `any`; `BasePlugin.install()` and `GitPlugin`'s `onInstall()` take `unknown`.
+    Every value is still accepted.
+  - `GitPlugin.commands` is typed `Record<string, (...args: any[]) => Promise<unknown>>`
+    (was `unknown[]` arguments), so its typed handlers type-check under `strictFunctionTypes`.
+  - `FileWatcherImpl.on/once/removeListener` name EventEmitter's listener type instead of
+    repeating it; optional `ShellError` fields are declared `?: T | undefined`.
+
+### Internal
+- Tooling: adopted oxog-standard. Tests run on vitest 4 instead of `node:test` + c8 (every
+  test kept; they moved from `test/` to `tests/` and import the TypeScript sources), with
+  the same coverage thresholds. New `tests/api-surface.test.js` covers the plugin registry,
+  GitPlugin argument building (against a fake shell), `cut`, the transaction manager and
+  the hot reloader, which the c8 numbers previously reached through subprocesses.
+- Lint is ESLint 10 with typescript-eslint recommended-type-checked; the sources compile
+  with the shared strict tsconfig. Lint fixes are type-level (casts, `override`, non-null
+  assertions on checked indexes) plus a few behaviour-neutral rewrites: internal typed
+  accessors (`ops`) for the shell methods pipelines and transactions call, and TextPipeline's
+  whole-input steps (`head`, `tail`, `sort`, `count`, `join`) are plain functions instead of
+  `async` ones (their results are awaited either way).
+- The parameter properties of classes are now emitted as class field declarations (esbuild
+  0.27.7 matches `tsc`'s `useDefineForClassFields` output); construction is unchanged.
+- Managed CI (Node 18 to 26) and Trusted Publishing release workflow; packed-archive checks
+  with publint and Are The Types Wrong.
+
 ## [1.1.0] - 2026-11-30
 
 This release also contains the previously unreleased fixes from December 2025 that never

@@ -1,4 +1,4 @@
-import { test, describe } from 'node:test';
+import { test, describe } from 'vitest';
 import { strict as assert } from 'node:assert';
 import { 
   ShellError, 
@@ -6,7 +6,7 @@ import {
   isRecoverableError, 
   withRetry, 
   createDefaultRetryOptions 
-} from '../dist/index.js';
+} from '../src/index.ts';
 
 describe('Error System Tests', () => {
   

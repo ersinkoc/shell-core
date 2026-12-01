@@ -81,7 +81,7 @@ Then create a Pull Request on GitHub.
 
 ### Prerequisites
 
-- **Node.js**: 16.0.0 or higher
+- **Node.js**: 18 or higher (20+ for the dev tooling)
 - **npm**: 7.0.0 or higher
 - **Git**: Latest version
 
@@ -95,9 +95,10 @@ shell-core/
 │   ├── transaction.ts  # Transaction system
 │   ├── plugins.ts      # Plugin architecture
 │   └── ...
-├── test/               # Test files
+├── tests/              # Test files (vitest)
 │   ├── basic.test.js   # Basic functionality tests
 │   ├── pipeline.test.js # Pipeline tests
+│   ├── package/        # Smoke tests run against the packed archive
 │   └── ...
 ├── examples/           # Usage examples
 ├── dist/              # Built JavaScript files
@@ -110,17 +111,18 @@ shell-core/
 # Development
 npm run dev             # Watch mode TypeScript compilation
 npm run build          # Build all targets (ESM, CJS, types)
-npm run clean          # Clean build artifacts
 
 # Testing  
 npm test               # Run all tests
 npm run test:coverage  # Run tests with coverage report
+npm run test:package   # Check the packed npm archive (publint, attw, smoke tests)
 npm run test:performance # Run performance benchmarks
 
 # Quality
 npm run lint           # ESLint checking
 npm run lint:fix       # Auto-fix linting issues
 npm run typecheck      # TypeScript type checking
+npm run check          # lint + typecheck + test:coverage
 
 # Publishing
 npm run prepublishOnly # Pre-publish checks
@@ -133,9 +135,9 @@ We maintain **100% test coverage**. All contributions must include appropriate t
 ### Writing Tests
 
 ```javascript
-import { test, describe } from 'node:test';
+import { test, describe } from 'vitest';
 import { strict as assert } from 'node:assert';
-import { createShell } from '../dist/index.js';
+import { createShell } from '../src/index.ts';
 
 describe('New Feature Tests', () => {
   test('should do something specific', async () => {
@@ -166,13 +168,13 @@ describe('New Feature Tests', () => {
 
 ```bash
 # Run single test file
-npm test -- test/pipeline.test.js
+npx vitest run tests/pipeline.test.js
 
 # Run tests matching pattern
-npm test -- --grep "transaction"
+npx vitest run -t "transaction"
 
-# Run with specific Node test options
-node --test --test-reporter=spec test/**/*.test.js
+# Watch mode
+npx vitest
 ```
 
 ## 📝 Code Style Guidelines

@@ -1,7 +1,7 @@
-import { test, describe } from 'node:test';
+import { test, describe } from 'vitest';
 import { strict as assert } from 'node:assert';
 import { readFile, writeFile, mkdir, rm } from 'fs/promises';
-import { shell, createShell, ShellError, GitPlugin } from '../dist/index.js';
+import { shell, createShell, ShellError, GitPlugin } from '../src/index.ts';
 import { join } from 'path';
 import { tmpdir } from 'os';
 
@@ -249,7 +249,7 @@ describe('Performance Tests', () => {
     
     const watchFile = join(watchTestDir, 'watch-me.txt');
     
-    let watchEvents = [];
+    const watchEvents = [];
     const watcher = shell.watch(join(watchTestDir, '*.txt'), {
       ignoreInitial: true
     });

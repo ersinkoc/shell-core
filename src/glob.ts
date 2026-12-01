@@ -48,7 +48,7 @@ export function expandBraces(pattern: string): string[] {
   const queue = [pattern];
 
   while (queue.length > 0) {
-    const current = queue.shift();
+    const current = queue.shift()!;
     const open = findBraceGroup(current);
     if (!open) {
       results.push(current);
@@ -81,7 +81,7 @@ function findBraceGroup(pattern: string): { start: number; end: number; options:
           const bounds = [start, ...commas, i];
           const options: string[] = [];
           for (let k = 0; k < bounds.length - 1; k++) {
-            options.push(pattern.slice(bounds[k] + 1, bounds[k + 1]));
+            options.push(pattern.slice(bounds[k]! + 1, bounds[k + 1]));
           }
           return { start, end: i, options };
         }
@@ -152,7 +152,7 @@ function matchSegments(patternSegments: readonly string[], pathSegments: readonl
       // Zero segments, or consume one and stay on `**`.
       result = visit(pi + 1, si) || (si < pathSegments.length && visit(pi, si + 1));
     } else {
-      result = si < pathSegments.length && matchSegment(patternSegments[pi], pathSegments[si]) && visit(pi + 1, si + 1);
+      result = si < pathSegments.length && matchSegment(patternSegments[pi]!, pathSegments[si]!) && visit(pi + 1, si + 1);
     }
 
     memo.set(key, result);
@@ -214,7 +214,7 @@ export async function glob(patterns: string | readonly string[], options: GlobOp
 
     // Walk from the longest literal prefix of the pattern.
     let prefixLength = 0;
-    while (prefixLength < segments.length - 1 && !hasMagic(segments[prefixLength]) && segments[prefixLength] !== '**') {
+    while (prefixLength < segments.length - 1 && !hasMagic(segments[prefixLength]!) && segments[prefixLength] !== '**') {
       prefixLength++;
     }
     const prefix = segments.slice(0, prefixLength).join('/');

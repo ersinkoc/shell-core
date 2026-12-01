@@ -51,7 +51,7 @@ export class TextOperations {
     files: string | readonly string[],
     options: GrepOptions = {}
   ): Promise<string[]> {
-    const fileList = Array.isArray(files) ? files : [files];
+    const fileList = (Array.isArray(files) ? files : [files]) as readonly string[];
     const results: string[] = [];
     
     const regex = typeof pattern === 'string' 
@@ -164,7 +164,7 @@ export class TextOperations {
     files: string | readonly string[],
     options: SedOptions = {}
   ): Promise<string[]> {
-    const fileList = Array.isArray(files) ? files : [files];
+    const fileList = (Array.isArray(files) ? files : [files]) as readonly string[];
     const results: string[] = [];
     
     const regex = typeof pattern === 'string' 
@@ -314,7 +314,7 @@ export class TextOperations {
       // Fisher-Yates shuffle
       for (let i = lines.length - 1; i > 0; i--) {
         const j = Math.floor(Math.random() * (i + 1));
-        [lines[i], lines[j]] = [lines[j], lines[i]];
+        [lines[i], lines[j]] = [lines[j]!, lines[i]!];
       }
       return lines;
     }
@@ -434,7 +434,7 @@ export class TextOperations {
   }
 
   public async wc(files: string | readonly string[]): Promise<{ lines: number; words: number; chars: number; bytes: number; file: string }[]> {
-    const fileList = Array.isArray(files) ? files : [files];
+    const fileList = (Array.isArray(files) ? files : [files]) as readonly string[];
     const results: { lines: number; words: number; chars: number; bytes: number; file: string }[] = [];
 
     for (const file of fileList) {
@@ -505,13 +505,13 @@ export class TextOperations {
             }
 
             for (let i = start; i <= end && i < fields.length; i++) {
-              if (i >= 0) selectedFields.push(fields[i]);
+              if (i >= 0) selectedFields.push(fields[i]!);
             }
           } else {
             const index = parseInt(range, 10) - 1;
             // Validate parsed number
             if (!isNaN(index) && index >= 0 && index < fields.length) {
-              selectedFields.push(fields[index]);
+              selectedFields.push(fields[index]!);
             }
           }
         }
@@ -535,13 +535,13 @@ export class TextOperations {
             }
 
             for (let i = start; i <= end && i < line.length; i++) {
-              if (i >= 0) selectedChars.push(line[i]);
+              if (i >= 0) selectedChars.push(line[i]!);
             }
           } else {
             const index = parseInt(range, 10) - 1;
             // Validate parsed number
             if (!isNaN(index) && index >= 0 && index < line.length) {
-              selectedChars.push(line[index]);
+              selectedChars.push(line[index]!);
             }
           }
         }

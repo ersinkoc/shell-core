@@ -1,4 +1,4 @@
-import { exec as nodeExec, spawn as nodeSpawn } from 'child_process';
+import { exec as nodeExec, spawn as nodeSpawn, type ExecOptions as NodeExecOptions, type SpawnOptions as NodeSpawnOptions } from 'child_process';
 import { constants as osConstants } from 'os';
 import { access, constants as fsConstants, stat } from 'fs/promises';
 import { delimiter, extname, isAbsolute, join } from 'path';
@@ -57,14 +57,14 @@ export class ProcessOperations {
       env: { ...process.env, ...options.env },
       timeout: options.timeout ?? 30000,
       maxBuffer: options.maxBuffer ?? 10 * 1024 * 1024, // 10MB
-      encoding: options.encoding ?? 'utf8' as BufferEncoding,
+      encoding: options.encoding ?? 'utf8',
       shell: options.shell ?? true,
       signal: options.signal,
       windowsHide: isWindows() ? true : undefined
     };
 
     return new Promise<CommandResult>((resolve, reject) => {
-      const child = nodeExec(command, execOptions as any, (error, rawStdout, rawStderr) => {
+      const child = nodeExec(command, execOptions as NodeExecOptions, (error, rawStdout, rawStderr) => {
         const duration = Date.now() - startTime;
         const stdout = (rawStdout || '').toString();
         const stderr = (rawStderr || '').toString();
@@ -203,7 +203,7 @@ export class ProcessOperations {
         }
       }
 
-      const child = nodeSpawn(actualCommand, actualArgs, spawnOptions as any);
+      const child = nodeSpawn(actualCommand, actualArgs, spawnOptions as NodeSpawnOptions);
 
       let stdout = '';
       let stderr = '';
@@ -376,14 +376,14 @@ export class ProcessOperations {
       return [];
     }
 
-    const results: CommandResult[] = new Array(commands.length);
+    const results: CommandResult[] = new Array<CommandResult>(commands.length);
     let next = 0;
     let failure: Error | undefined;
 
     const worker = async (): Promise<void> => {
       while (next < commands.length && !(failFast && failure)) {
         const currentIndex = next++;
-        const cmd = commands[currentIndex];
+        const cmd = commands[currentIndex]!;
 
         try {
           const result = typeof cmd === 'string'
@@ -419,6 +419,7 @@ export class ProcessOperations {
     return results;
   }
 
+  // eslint-disable-next-line @typescript-eslint/require-await -- public API returns a Promise; errors must reach callers as rejections
   public async kill(pid: number, signal: NodeJS.Signals = 'SIGTERM'): Promise<boolean> {
     try {
       process.kill(pid, signal);

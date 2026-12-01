@@ -122,6 +122,7 @@ export interface WatchOptions {
     readonly stabilityThreshold?: number;
     readonly pollInterval?: number;
   };
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- public type: the fs.Stats of the path, when known
   readonly ignored?: string | readonly string[] | RegExp | ((path: string, stats?: any) => boolean);
   readonly atomic?: boolean;
 }
@@ -131,12 +132,16 @@ export type WatchEventType = 'add' | 'change' | 'unlink' | 'addDir' | 'unlinkDir
 export interface WatchEvent {
   readonly type: WatchEventType;
   readonly path: string;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- public type: the fs.Stats of the path, when known
   readonly stats?: any;
 }
 
 export interface FileWatcher {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- public type: the fs.Stats of the path, when known
   on(event: WatchEventType, listener: (path: string, stats?: any) => void): FileWatcher;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- public type: the fs.Stats of the path, when known
   once(event: WatchEventType, listener: (path: string, stats?: any) => void): FileWatcher;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- public type: the fs.Stats of the path, when known
   removeListener(event: WatchEventType, listener: (path: string, stats?: any) => void): FileWatcher;
   removeAllListeners(event?: WatchEventType): FileWatcher;
   close(): Promise<void>;
@@ -198,8 +203,10 @@ export interface IShellPlugin {
   uninstall?(): void;
 }
 
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- public type: plugin commands take any arguments
 export type CommandHandler = (...args: any[]) => unknown;
 export type FilterHandler = (input: unknown) => boolean;
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- public type: transformers take and return any values
 export type TransformHandler = (...args: any[]) => any;
 
 export interface TransactionOptions {
@@ -208,7 +215,9 @@ export interface TransactionOptions {
   readonly maxRetries?: number;
   readonly timeout?: number;
   readonly dryRun?: boolean;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- public type kept from 1.x
   readonly onProgress?: (step: any, total: number, current: number) => void;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- public type kept from 1.x
   readonly onRollback?: (step: any) => void;
 }
 
@@ -224,6 +233,7 @@ export interface ShellCore {
   spawn(command: string, args?: readonly string[], options?: SpawnOptions): Promise<CommandResult>;
   grep(pattern: string | RegExp, files: string | readonly string[], options?: GrepOptions): Promise<string[]>;
   watch(paths: string | readonly string[], options?: WatchOptions): FileWatcher;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- public type: the transaction handle (Transaction)
   transaction<T>(fn: (tx: any) => Promise<T>, options?: TransactionOptions): Promise<T>;
 }
 

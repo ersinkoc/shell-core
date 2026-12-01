@@ -1,5 +1,8 @@
-import type { IShellPlugin, CommandHandler, FilterHandler, TransformHandler } from './types.js';
+import type { IShellPlugin, CommandHandler, FilterHandler, TransformHandler, ShellCore } from './types.js';
 import { ShellError } from './errors.js';
+
+/** What the manager reads from its shell: whether warnings are silenced. */
+type ConfigSource = { getConfig?: () => { silent?: boolean } | undefined } | null | undefined;
 
 export class PluginManager {
   private readonly plugins = new Map<string, IShellPlugin>();
@@ -33,14 +36,14 @@ export class PluginManager {
       // Install plugin
       // install/uninstall hooks are optional for plain-object plugins.
       if (typeof plugin.install === 'function') {
-        plugin.install(this.shellInstance as any);
+        plugin.install(this.shellInstance as ShellCore);
       }
       
       // Register commands
       if (plugin.commands) {
         for (const [name, handler] of Object.entries(plugin.commands)) {
           if (this.commands.has(name)) {
-            const shell = this.shellInstance as any;
+            const shell = this.shellInstance as ConfigSource;
             if (!shell?.getConfig?.()?.silent) {
               console.warn(`Warning: Command '${name}' is already registered and will be overridden`);
             }
@@ -53,7 +56,7 @@ export class PluginManager {
       if (plugin.filters) {
         for (const [name, handler] of Object.entries(plugin.filters)) {
           if (this.filters.has(name)) {
-            const shell = this.shellInstance as any;
+            const shell = this.shellInstance as ConfigSource;
             if (!shell?.getConfig?.()?.silent) {
               console.warn(`Warning: Filter '${name}' is already registered and will be overridden`);
             }
@@ -66,7 +69,7 @@ export class PluginManager {
       if (plugin.transformers) {
         for (const [name, handler] of Object.entries(plugin.transformers)) {
           if (this.transformers.has(name)) {
-            const shell = this.shellInstance as any;
+            const shell = this.shellInstance as ConfigSource;
             if (!shell?.getConfig?.()?.silent) {
               console.warn(`Warning: Transformer '${name}' is already registered and will be overridden`);
             }
@@ -143,6 +146,7 @@ export class PluginManager {
     return this.plugins.get(name);
   }
   
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- public API: the 1.x return type
   public getPluginInfo(name: string): any {
     const plugin = this.plugins.get(name);
     if (!plugin) {
@@ -233,6 +237,7 @@ export class PluginManager {
     return this.transformers.has(name);
   }
 
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- public API: transformer arguments and results are untyped
   public getTransformer(name: string, ...args: any[]): (input: any) => any {
     const handler = this.transformers.get(name);
     if (!handler) {
@@ -245,9 +250,9 @@ export class PluginManager {
     
     // If transformer is a factory function that takes args and returns a function
     if (args.length > 0) {
-      const result = handler(...args);
+      const result: unknown = handler(...(args as unknown[]));
       if (typeof result === 'function') {
-        return result;
+        return result as (input: unknown) => unknown;
       }
       throw new ShellError(
         `Transformer '${name}' with arguments did not return a function`,
@@ -258,7 +263,7 @@ export class PluginManager {
     
     // Otherwise, return the transformer directly if it's a function
     if (typeof handler === 'function') {
-      return handler as (input: any) => any;
+      return handler;
     }
     
     throw new ShellError(
@@ -315,9 +320,11 @@ export abstract class BasePlugin implements IShellPlugin {
   public filters?: Record<string, FilterHandler>;
   public transformers?: Record<string, TransformHandler>;
 
+  // The installing shell: plugins call its methods and extend it (e.g. `shell.git`).
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- protected API for plugin authors
   protected shell?: any;
 
-  public install(shell: any): void {
+  public install(shell: unknown): void {
     this.shell = shell;
     this.onInstall(shell);
   }
@@ -329,10 +336,12 @@ export abstract class BasePlugin implements IShellPlugin {
     this.shell = undefined;
   }
 
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- protected API for plugin authors
   protected onInstall(_shell: any): void {
     // Override in subclasses
   }
 
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- protected API for plugin authors
   protected onUninstall(_shell?: any): void {
     // Override in subclasses
   }
@@ -349,23 +358,30 @@ function gitRef(value: unknown, what: string): string {
   return value;
 }
 
+/** The shell method GitPlugin calls. */
+interface GitShell {
+  spawn(command: string, args: readonly string[]): Promise<{ stdout: string }>;
+}
+
 // Example git plugin. Commands use spawn() with argv arrays (no shell), option-like
 // remote/branch names are rejected and paths are passed after `--`.
 export class GitPlugin extends BasePlugin {
   public readonly name = 'git';
   public readonly version = '1.0.0';
 
-  public override commands: Record<string, (...args: unknown[]) => Promise<unknown>> = {
+  // Handlers take typed arguments; callers reach them through the untyped command API.
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- public API: command arguments are untyped
+  public override commands: Record<string, (...args: any[]) => Promise<unknown>> = {
     'git.status': async (): Promise<string> => {
       if (!this.shell) throw new Error('Plugin not installed');
-      const result = await this.shell.spawn('git', ['status', '--porcelain']);
+      const result = await (this.shell as GitShell).spawn('git', ['status', '--porcelain']);
       return result.stdout;
     },
 
     'git.add': async (files: string | string[] = '.'): Promise<string> => {
       if (!this.shell) throw new Error('Plugin not installed');
       const fileList = Array.isArray(files) ? files : [files];
-      const result = await this.shell.spawn('git', ['add', '--', ...fileList]);
+      const result = await (this.shell as GitShell).spawn('git', ['add', '--', ...fileList]);
       return result.stdout;
     },
 
@@ -374,7 +390,7 @@ export class GitPlugin extends BasePlugin {
       const args = ['commit'];
       if (options.amend) args.push('--amend');
       args.push('-m', message);
-      const result = await this.shell.spawn('git', args);
+      const result = await (this.shell as GitShell).spawn('git', args);
       return result.stdout;
     },
 
@@ -382,7 +398,7 @@ export class GitPlugin extends BasePlugin {
       if (!this.shell) throw new Error('Plugin not installed');
       const args = ['push', gitRef(remote, 'remote')];
       if (branch) args.push(gitRef(branch, 'branch'));
-      const result = await this.shell.spawn('git', args);
+      const result = await (this.shell as GitShell).spawn('git', args);
       return result.stdout;
     },
 
@@ -390,7 +406,7 @@ export class GitPlugin extends BasePlugin {
       if (!this.shell) throw new Error('Plugin not installed');
       const args = ['pull', gitRef(remote, 'remote')];
       if (branch) args.push(gitRef(branch, 'branch'));
-      const result = await this.shell.spawn('git', args);
+      const result = await (this.shell as GitShell).spawn('git', args);
       return result.stdout;
     },
 
@@ -404,7 +420,7 @@ export class GitPlugin extends BasePlugin {
         args.push(gitRef(name, 'branch'));
       }
 
-      const result = await this.shell.spawn('git', args);
+      const result = await (this.shell as GitShell).spawn('git', args);
       return result.stdout;
     },
 
@@ -413,7 +429,7 @@ export class GitPlugin extends BasePlugin {
       const args = ['checkout'];
       if (options.create) args.push('-b');
       args.push(gitRef(branch, 'branch'));
-      const result = await this.shell.spawn('git', args);
+      const result = await (this.shell as GitShell).spawn('git', args);
       return result.stdout;
     },
 
@@ -429,7 +445,7 @@ export class GitPlugin extends BasePlugin {
         args.push(`-n${limit}`);
       }
 
-      const result = await this.shell.spawn('git', args);
+      const result = await (this.shell as GitShell).spawn('git', args);
       return result.stdout;
     },
 
@@ -443,15 +459,16 @@ export class GitPlugin extends BasePlugin {
         args.push('--', ...fileList);
       }
 
-      const result = await this.shell.spawn('git', args);
+      const result = await (this.shell as GitShell).spawn('git', args);
       return result.stdout;
     }
   };
 
-  protected override onInstall(shell: any): void {
+  protected override onInstall(shell: unknown): void {
     // Add git property to shell instance for fluent API
-    if (!shell.git) {
-      shell.git = {
+    const target = shell as { git?: unknown };
+    if (!target.git) {
+      target.git = {
         status: this.commands['git.status'],
         add: this.commands['git.add'],
         commit: this.commands['git.commit'],
@@ -466,8 +483,9 @@ export class GitPlugin extends BasePlugin {
   }
 
   protected override onUninstall(): void {
-    if (this.shell?.git) {
-      delete this.shell.git;
+    const shell = this.shell as { git?: unknown } | undefined;
+    if (shell?.git) {
+      delete shell.git;
     }
   }
 }

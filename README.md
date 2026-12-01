@@ -2,7 +2,7 @@
 
 [![npm version](https://badge.fury.io/js/%40oxog%2Fshell-core.svg)](https://badge.fury.io/js/%40oxog%2Fshell-core)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
-[![Node.js Version](https://img.shields.io/badge/node-%3E%3D16.0.0-brightgreen.svg)](https://nodejs.org/)
+[![Node.js Version](https://img.shields.io/badge/node-%3E%3D18-brightgreen.svg)](https://nodejs.org/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-Ready-blue.svg)](https://www.typescriptlang.org/)
 [![Zero Dependencies](https://img.shields.io/badge/Dependencies-Zero-success.svg)](https://www.npmjs.com/package/@oxog/shell-core)
 
@@ -392,8 +392,8 @@ interface ShellConfig {
 ## 🧪 Testing
 
 ```bash
-npm test               # build + node:test suite
-npm run test:coverage  # with c8 coverage thresholds
+npm test               # build + vitest suite
+npm run test:coverage  # with vitest coverage thresholds
 npm run test:package   # pack, install and smoke-test the published archive (ESM + CJS + types)
 npm run check          # lint + typecheck + coverage
 ```

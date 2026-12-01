@@ -32,7 +32,7 @@ async function demonstrateAdvancedPipelines() {
       { path: join(srcDir, 'utils.js'), content: 'x'.repeat(2000) + '\n// Utility functions\nfunction helper() { return true; }', size: 'medium' },
       { path: join(srcDir, 'large-module.js'), content: 'x'.repeat(10000) + '\n// Large module with lots of code', size: 'large' },
       { path: join(testDir, 'index.test.js'), content: 'describe("tests", () => { it("should work", () => {}); });', size: 'small' },
-      { path: join(testDir, 'utils.test.js'), content: 'const utils = require("../src/utils");\ntest("helper", () => {});', size: 'small' },
+      { path: join(testDir, 'utils.test.js'), content: 'import utils from "../src/utils.js";\ntest("helper", () => {});', size: 'small' },
       { path: join(docsDir, 'README.md'), content: '# Project Documentation\n\nThis is a sample project.', size: 'small' },
       { path: join(docsDir, 'api.md'), content: '# API Documentation\n\n## Functions\n\n### helper()\nReturns true.', size: 'small' }
     ];

@@ -1,9 +1,9 @@
-import { test, describe } from 'node:test';
+import { test, describe } from 'vitest';
 import { strict as assert } from 'node:assert';
 import { join } from 'path';
 import { writeFile, mkdir, rm } from 'fs/promises';
 import { tmpdir } from 'os';
-import { createShell } from '../dist/index.js';
+import { createShell } from '../src/index.ts';
 
 const testDir = join(tmpdir(), 'shell-watch-test-' + Date.now());
 const shell = createShell({ silent: true });
@@ -42,7 +42,7 @@ describe('Watch System Tests', () => {
     const watchDir = join(testDir, 'watch-add');
     await mkdir(watchDir);
     
-    let addEvents = [];
+    const addEvents = [];
     
     const watcher = shell.watch(join(watchDir, '*.txt'), {
       ignoreInitial: true
@@ -90,7 +90,7 @@ describe('Watch System Tests', () => {
     const testFile = join(watchDir, 'change-test.txt');
     await writeFile(testFile, 'Initial content');
     
-    let changeEvents = [];
+    const changeEvents = [];
     
     const watcher = shell.watch(join(watchDir, '*.txt'), {
       ignoreInitial: true
@@ -138,7 +138,7 @@ describe('Watch System Tests', () => {
     await writeFile(testFile1, 'File to be deleted 1');
     await writeFile(testFile2, 'File to be deleted 2');
     
-    let unlinkEvents = [];
+    const unlinkEvents = [];
     
     const watcher = shell.watch(join(watchDir, '*.txt'), {
       ignoreInitial: true
@@ -180,7 +180,7 @@ describe('Watch System Tests', () => {
     const watchDir = join(testDir, 'watch-dirs');
     await mkdir(watchDir);
     
-    let dirEvents = [];
+    const dirEvents = [];
     
     const watcher = shell.watch(watchDir, {
       ignoreInitial: true,
@@ -232,7 +232,7 @@ describe('Watch System Tests', () => {
     await mkdir(watchDir1);
     await mkdir(watchDir2);
     
-    let events = [];
+    const events = [];
     
     // Watch multiple paths
     const watcher = shell.watch([
@@ -277,7 +277,7 @@ describe('Watch System Tests', () => {
     const initialFile = join(watchDir, 'initial.txt');
     await writeFile(initialFile, 'Initial file');
     
-    let events = [];
+    const events = [];
     
     // Test with ignoreInitial option
     const watcher = shell.watch(join(watchDir, '*.txt'), {
@@ -305,7 +305,7 @@ describe('Watch System Tests', () => {
   });
   
   test('should handle watcher errors gracefully', async () => {
-    let errorEvents = [];
+    const errorEvents = [];
     
     // Try to watch non-existent path
     const watcher = shell.watch('/nonexistent/path/*.txt', {
@@ -336,7 +336,6 @@ describe('Watch System Tests', () => {
     });
     
     let readyFired = false;
-    let closeFired = false;
     
     watcher.once('ready', () => {
       readyFired = true;
@@ -352,7 +351,7 @@ describe('Watch System Tests', () => {
     
     // Test close
     await watcher.close();
-    closeFired = true;
+    const closeFired = true;
     
     assert.ok(closeFired);
     
@@ -366,7 +365,7 @@ describe('Watch System Tests', () => {
     const watchDir = join(testDir, 'watch-rapid');
     await mkdir(watchDir);
     
-    let events = [];
+    const events = [];
     
     const watcher = shell.watch(join(watchDir, '*.txt'), {
       ignoreInitial: true
@@ -419,7 +418,7 @@ describe('Watch System Tests', () => {
     const watchDir = join(testDir, 'watch-large');
     await mkdir(watchDir);
     
-    let events = [];
+    const events = [];
     
     const watcher = shell.watch(join(watchDir, '*.txt'), {
       ignoreInitial: true
@@ -469,8 +468,8 @@ describe('Watch System Tests', () => {
     await mkdir(watchDir1);
     await mkdir(watchDir2);
     
-    let events1 = [];
-    let events2 = [];
+    const events1 = [];
+    const events2 = [];
     
     // Create multiple concurrent watchers
     const watcher1 = shell.watch(join(watchDir1, '*.txt'), {
@@ -523,7 +522,7 @@ describe('Watch System Tests', () => {
     const watchDir = join(testDir, 'watch-stability');
     await mkdir(watchDir);
     
-    let stableEvents = [];
+    const stableEvents = [];
     
     const watcher = shell.watch(join(watchDir, '*.txt'), {
       ignoreInitial: true,
@@ -567,7 +566,7 @@ describe('Watch System Tests', () => {
     await mkdir(watchDir1);
     await mkdir(watchDir2);
     
-    let events = [];
+    const events = [];
     
     const watcher = shell.watch(join(watchDir1, '*.txt'), {
       ignoreInitial: true

@@ -1,9 +1,9 @@
-import { test, describe } from 'node:test';
+import { test, describe } from 'vitest';
 import { strict as assert } from 'node:assert';
 import { join } from 'path';
 import { writeFile, mkdir, rm } from 'fs/promises';
 import { tmpdir } from 'os';
-import { createShell } from '../dist/index.js';
+import { createShell } from '../src/index.ts';
 
 const testDir = join(tmpdir(), 'shell-process-test-' + Date.now());
 const shell = createShell({ silent: true, retries: 0 });

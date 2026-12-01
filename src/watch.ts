@@ -4,7 +4,7 @@
  */
 
 import { EventEmitter } from 'events';
-import { watch, FSWatcher, Stats } from 'fs';
+import { watch, type FSWatcher, type Stats } from 'fs';
 import { readdir, stat } from 'fs/promises';
 import { join, resolve, relative } from 'path';
 
@@ -16,6 +16,9 @@ import type {
 } from './types.js';
 import { ShellError } from './errors.js';
 import { compileGlob } from './glob.js';
+
+/** EventEmitter's listener type. */
+type Listener = Parameters<EventEmitter['on']>[1];
 
 /**
  * Glob match used for `ignored` patterns (case-insensitive, as before).
@@ -30,7 +33,7 @@ function matchGlob(pattern: string | readonly string[], text: string): boolean {
 export class FileWatcherImpl extends EventEmitter implements FileWatcher {
   private watchers = new Map<string, FSWatcher>();
   private watchedPaths = new Set<string>();
-  private options: Required<WatchOptions>;
+  private options: Required<Omit<WatchOptions, 'ignored'>> & Pick<WatchOptions, 'ignored'>;
   private isReady = false;
   private closed = false;
   private stabilityTimers = new Map<string, NodeJS.Timeout>();
@@ -60,7 +63,7 @@ export class FileWatcherImpl extends EventEmitter implements FileWatcher {
       ...options
     };
     
-    void this.setupWatchers(Array.isArray(paths) ? paths : [paths]);
+    void this.setupWatchers((Array.isArray(paths) ? paths : [paths]) as string[]);
   }
   
   private async setupWatchers(paths: string[]): Promise<void> {
@@ -104,11 +107,12 @@ export class FileWatcherImpl extends EventEmitter implements FileWatcher {
       }
       
       this.watchedPaths.add(fullPath);
-    } catch (error: any) {
-      if (error.code === 'ENOENT') {
+    } catch (error) {
+      const { code } = error as NodeJS.ErrnoException;
+      if (code === 'ENOENT') {
         // Watch for creation
         await this.watchForCreation(fullPath);
-      } else if (!this.options.ignorePermissionErrors || error.code !== 'EACCES') {
+      } else if (!this.options.ignorePermissionErrors || code !== 'EACCES') {
         throw error;
       }
     }
@@ -124,7 +128,7 @@ export class FileWatcherImpl extends EventEmitter implements FileWatcher {
     const watcher = watch(dirPath, {
       persistent: this.options.persistent,
       recursive: false, // We handle recursion manually for better control
-      encoding: this.options.encoding as any
+      encoding: this.options.encoding
     });
     
     watcher.on('change', (eventType, filename) => {
@@ -175,14 +179,15 @@ export class FileWatcherImpl extends EventEmitter implements FileWatcher {
             }
           }
         }
-      } catch (error: any) {
-        if (!this.options.ignorePermissionErrors || error.code !== 'EACCES') {
+      } catch (error) {
+        if (!this.options.ignorePermissionErrors || (error as NodeJS.ErrnoException).code !== 'EACCES') {
           throw error;
         }
       }
     }
   }
   
+  // eslint-disable-next-line @typescript-eslint/require-await -- its caller awaits it inside try/catch; keep errors as rejections
   private async watchFile(filePath: string): Promise<void> {
     if (this.closed || this.shouldIgnore(filePath) || this.watchers.has(filePath)) {
       return;
@@ -190,7 +195,7 @@ export class FileWatcherImpl extends EventEmitter implements FileWatcher {
     
     const watcher = watch(filePath, {
       persistent: this.options.persistent,
-      encoding: this.options.encoding as any
+      encoding: this.options.encoding
     });
     
     watcher.on('change', (eventType) => {
@@ -226,7 +231,7 @@ export class FileWatcherImpl extends EventEmitter implements FileWatcher {
         await this.watchDirectory(parentDir);
       } catch (error) {
         // Parent directory doesn't exist, watch its parent
-        if ((error as any).code === 'ENOENT') {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
           await this.watchForCreation(parentDir);
         }
       }
@@ -248,8 +253,8 @@ export class FileWatcherImpl extends EventEmitter implements FileWatcher {
       
       this.emitEvent(eventType, path, stats);
       
-    } catch (error: any) {
-      if (error.code === 'ENOENT') {
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
         // File was deleted
         this.emit('unlink', path);
         
@@ -273,6 +278,7 @@ export class FileWatcherImpl extends EventEmitter implements FileWatcher {
       ? this.options.awaitWriteFinish 
       : { stabilityThreshold: 2000, pollInterval: 100 };
     
+    // eslint-disable-next-line @typescript-eslint/no-misused-promises -- the callback catches its own fs errors
     const timer = setTimeout(async () => {
       try {
         const currentStats = await stat(path);
@@ -285,8 +291,8 @@ export class FileWatcherImpl extends EventEmitter implements FileWatcher {
           // File still changing, wait more
           this.handleWriteFinish(path, eventType, currentStats);
         }
-      } catch (error: any) {
-        if (error.code === 'ENOENT') {
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
           this.emit('unlink', path);
         }
         this.stabilityTimers.delete(path);
@@ -346,34 +352,38 @@ export class FileWatcherImpl extends EventEmitter implements FileWatcher {
   }
   
   // FileWatcher interface implementation
-  public on(event: WatchEventType, listener: (path: string, stats?: any) => void): FileWatcher;
-  public on(event: string | symbol, listener: (...args: any[]) => void): this;
-  public on(event: any, listener: any): any {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- public FileWatcher type (fs.Stats when present)
+  public override on(event: WatchEventType, listener: (path: string, stats?: any) => void): FileWatcher;
+  public override on(event: string | symbol, listener: Listener): this;
+  public override on(event: string | symbol, listener: Listener): this {
     super.on(event, listener);
     return this;
   }
   
-  public once(event: WatchEventType, listener: (path: string, stats?: any) => void): FileWatcher;
-  public once(event: string | symbol, listener: (...args: any[]) => void): this;
-  public once(event: any, listener: any): any {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- public FileWatcher type (fs.Stats when present)
+  public override once(event: WatchEventType, listener: (path: string, stats?: any) => void): FileWatcher;
+  public override once(event: string | symbol, listener: Listener): this;
+  public override once(event: string | symbol, listener: Listener): this {
     super.once(event, listener);
     return this;
   }
   
-  public removeListener(event: WatchEventType, listener: (path: string, stats?: any) => void): FileWatcher;
-  public removeListener(event: string | symbol, listener: (...args: any[]) => void): this;
-  public removeListener(event: any, listener: any): any {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- public FileWatcher type (fs.Stats when present)
+  public override removeListener(event: WatchEventType, listener: (path: string, stats?: any) => void): FileWatcher;
+  public override removeListener(event: string | symbol, listener: Listener): this;
+  public override removeListener(event: string | symbol, listener: Listener): this {
     super.removeListener(event, listener);
     return this;
   }
   
-  public removeAllListeners(event?: WatchEventType): FileWatcher;
-  public removeAllListeners(event?: string | symbol): this;
-  public removeAllListeners(event?: any): any {
+  public override removeAllListeners(event?: WatchEventType): FileWatcher;
+  public override removeAllListeners(event?: string | symbol): this;
+  public override removeAllListeners(event?: string | symbol): this {
     super.removeAllListeners(event);
     return this;
   }
   
+  // eslint-disable-next-line @typescript-eslint/require-await -- public API returns a Promise; errors must reach callers as rejections
   public async close(): Promise<void> {
     if (this.closed) {
       return;
@@ -411,7 +421,7 @@ export class FileWatcherImpl extends EventEmitter implements FileWatcher {
       );
     }
     
-    const pathsArray = Array.isArray(paths) ? paths : [paths];
+    const pathsArray = (Array.isArray(paths) ? paths : [paths]) as readonly string[];
     
     Promise.all(pathsArray.map(path => this.addPath(path)))
       .catch(error => this.emit('error', error));
@@ -420,7 +430,7 @@ export class FileWatcherImpl extends EventEmitter implements FileWatcher {
   }
   
   public unwatch(paths: string | readonly string[]): FileWatcher {
-    const pathsArray = Array.isArray(paths) ? paths : [paths];
+    const pathsArray = (Array.isArray(paths) ? paths : [paths]) as readonly string[];
     
     for (const path of pathsArray) {
       const fullPath = resolve(this.options.cwd, path);

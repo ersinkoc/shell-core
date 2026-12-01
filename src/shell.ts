@@ -20,11 +20,11 @@ import type {
 } from './types.js';
 import { FileSystemOperations } from './fs.js';
 import { ProcessOperations } from './process.js';
-import { TextOperations } from './text.js';
+import { TextOperations, type SedOptions, type HeadTailOptions, type SortOptions, type UniqOptions } from './text.js';
 import { PluginManager } from './plugins.js';
 import { Pipeline, FilePipeline, TextPipeline, type PipelineOptions } from './pipeline.js';
 import { createWatcher } from './watch.js';
-import { Transaction, createTransactionManager, type TransactionManager } from './transaction.js';
+import { type Transaction, createTransactionManager, type TransactionManager } from './transaction.js';
 import { ShellError } from './errors.js';
 import { globalPathCache, getFileInfo, resolvePath, validatePath } from './utils.js';
 import { glob as globFiles, type GlobOptions } from './glob.js';
@@ -41,7 +41,7 @@ export class Shell extends EventEmitter implements ShellCore {
     timeout: 30000,
     retries: 3,
     cwd: process.cwd(),
-    env: process.env as any,
+    env: process.env as Record<string, string>,
     shell: true,
     encoding: 'utf8',
     trash: false,
@@ -122,15 +122,15 @@ export class Shell extends EventEmitter implements ShellCore {
     // Validate every namespace before the plugin is installed, so a rejected
     // plugin leaves no partial state behind.
     for (const { fullName, parts } of namespaced) {
-      this.pluginNamespace(parts[0], parts[1], fullName, false);
+      this.pluginNamespace(parts[0]!, parts[1]!, fullName, false);
     }
 
     this.plugins.use(plugin);
     
     // Attach plugin commands to shell with namespace support
     for (const { fullName, handler, parts } of namespaced) {
-      const target = this.pluginNamespace(parts[0], parts[1], fullName, true);
-      target[parts[1]] = handler.bind(plugin);
+      const target = this.pluginNamespace(parts[0]!, parts[1]!, fullName, true);
+      target[parts[1]!] = handler.bind(plugin);
     }
     
     this.emit('pluginInstalled', plugin.name);
@@ -163,7 +163,7 @@ export class Shell extends EventEmitter implements ShellCore {
 
     if (existing === undefined) {
       if (!create) return {};
-      const created: Record<string, unknown> = Object.create(null);
+      const created = Object.create(null) as Record<string, unknown>;
       self[namespace] = created;
       return created;
     }
@@ -178,12 +178,14 @@ export class Shell extends EventEmitter implements ShellCore {
       for (const [fullName] of Object.entries(plugin.commands)) {
         const parts = fullName.split('.');
         if (parts.length === 2) {
-          const [namespace, method] = parts;
-          if (this[namespace]?.[method]) {
-            delete this[namespace][method];
+          const [namespace, method] = parts as [string, string];
+          const self = this as unknown as Record<string, Record<string, unknown> | undefined>;
+          const commands = self[namespace];
+          if (commands?.[method]) {
+            delete commands[method];
             // Remove namespace if empty
-            if (Object.keys(this[namespace]).length === 0) {
-              delete this[namespace];
+            if (Object.keys(commands).length === 0) {
+              delete self[namespace];
             }
           }
         }
@@ -194,14 +196,17 @@ export class Shell extends EventEmitter implements ShellCore {
     this.emit('pluginUninstalled', pluginName);
   }
 
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- public API: the 1.x signature
   public applyFilter(filterName: string, input: any): any {
     return this.plugins.applyFilter(filterName, input);
   }
 
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- public API: transformer arguments and results are untyped
   public getTransformer(transformerName: string, ...args: any[]): (input: any) => any {
-    return this.plugins.getTransformer(transformerName, ...args);
+    return this.plugins.getTransformer(transformerName, ...(args as unknown[]));
   }
 
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- public API: the 1.x return type
   public getPluginInfo(pluginName: string): any {
     return this.plugins.getPluginInfo(pluginName);
   }
@@ -220,7 +225,7 @@ export class Shell extends EventEmitter implements ShellCore {
       this.emit('error', error);
       if (this.config.fatal) throw error;
       // Always throw for internal usage (like transactions)
-      if ((options as any)?.__internal) throw error;
+      if ((options as { __internal?: boolean } | undefined)?.__internal) throw error;
     }
   }
 
@@ -236,7 +241,7 @@ export class Shell extends EventEmitter implements ShellCore {
     } catch (error) {
       this.emit('error', error);
       if (this.config.fatal) throw error;
-      if ((options as any)?.__internal) throw error;
+      if ((options as { __internal?: boolean } | undefined)?.__internal) throw error;
     }
   }
 
@@ -253,7 +258,7 @@ export class Shell extends EventEmitter implements ShellCore {
     } catch (error) {
       this.emit('error', error);
       if (this.config.fatal) throw error;
-      if ((options as any)?.__internal) throw error;
+      if ((options as { __internal?: boolean } | undefined)?.__internal) throw error;
     }
   }
 
@@ -270,7 +275,7 @@ export class Shell extends EventEmitter implements ShellCore {
     } catch (error) {
       this.emit('error', error);
       if (this.config.fatal) throw error;
-      if ((options as any)?.__internal) throw error;
+      if ((options as { __internal?: boolean } | undefined)?.__internal) throw error;
     }
   }
 
@@ -435,9 +440,10 @@ export class Shell extends EventEmitter implements ShellCore {
     }
   }
 
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- public API: the 1.x signature (SedOptions)
   public async sed(pattern: string | RegExp, replacement: string, files: string | readonly string[], options?: any): Promise<string> {
     try {
-      const results = await this.text.sed(pattern, replacement, files, options);
+      const results = await this.text.sed(pattern, replacement, files, options as SedOptions | undefined);
       this.emit('operationComplete', { operation: 'sed', pattern, replacement, files, results });
       return results.join('\n');
     } catch (error) {
@@ -447,9 +453,10 @@ export class Shell extends EventEmitter implements ShellCore {
     }
   }
 
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- public API: the 1.x signature (HeadTailOptions)
   public async head(file: string, options?: any): Promise<string> {
     try {
-      const results = await this.text.head(file, options);
+      const results = await this.text.head(file, options as HeadTailOptions | undefined);
       this.emit('operationComplete', { operation: 'head', file, results });
       return results.join('\n');
     } catch (error) {
@@ -459,9 +466,10 @@ export class Shell extends EventEmitter implements ShellCore {
     }
   }
 
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- public API: the 1.x signature (HeadTailOptions)
   public async tail(file: string, options?: any): Promise<string> {
     try {
-      const results = await this.text.tail(file, options);
+      const results = await this.text.tail(file, options as HeadTailOptions | undefined);
       this.emit('operationComplete', { operation: 'tail', file, results });
       return results.join('\n');
     } catch (error) {
@@ -471,9 +479,10 @@ export class Shell extends EventEmitter implements ShellCore {
     }
   }
 
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- public API: the 1.x signature (SortOptions)
   public async sort(input: string[] | string, options?: any): Promise<string> {
     try {
-      const results = await this.text.sort(input, options);
+      const results = await this.text.sort(input, options as SortOptions | undefined);
       this.emit('operationComplete', { operation: 'sort', input, results });
       return results.join('\n');
     } catch (error) {
@@ -483,9 +492,10 @@ export class Shell extends EventEmitter implements ShellCore {
     }
   }
 
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- public API: the 1.x signature (UniqOptions)
   public async uniq(input: string[] | string, options?: any): Promise<string> {
     try {
-      const results = await this.text.uniq(input, options);
+      const results = await this.text.uniq(input, options as UniqOptions | undefined);
       this.emit('operationComplete', { operation: 'uniq', input, results });
       return results.join('\n');
     } catch (error) {
@@ -556,6 +566,7 @@ export class Shell extends EventEmitter implements ShellCore {
   }
 
   // Event-based operations
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- same listener type as EventEmitter.on
   public override on(event: string | symbol, listener: (...args: any[]) => void): this {
     return super.on(event, listener);
   }
@@ -570,11 +581,11 @@ export class Shell extends EventEmitter implements ShellCore {
     const watcher = createWatcher(paths, watchOptions, this.config);
     
     // Forward watcher events to shell events
-    watcher.on('change', (path, stats) => {
+    watcher.on('change', (path, stats?: unknown) => {
       this.emit('fileChanged', { path, stats, timestamp: new Date() });
     });
     
-    watcher.on('add', (path, stats) => {
+    watcher.on('add', (path, stats?: unknown) => {
       this.emit('fileAdded', { path, stats, timestamp: new Date() });
     });
     
@@ -582,7 +593,7 @@ export class Shell extends EventEmitter implements ShellCore {
       this.emit('fileRemoved', { path, timestamp: new Date() });
     });
     
-    watcher.on('addDir', (path, stats) => {
+    watcher.on('addDir', (path, stats?: unknown) => {
       this.emit('directoryAdded', { path, stats, timestamp: new Date() });
     });
     
@@ -590,7 +601,7 @@ export class Shell extends EventEmitter implements ShellCore {
       this.emit('directoryRemoved', { path, timestamp: new Date() });
     });
     
-    watcher.on('error', (error) => {
+    watcher.on('error', (error: unknown) => {
       this.emit('watchError', error);
       if (this.config.fatal) throw error;
     });

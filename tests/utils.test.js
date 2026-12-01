@@ -1,4 +1,4 @@
-import { test, describe } from 'node:test';
+import { test, describe } from 'vitest';
 import { strict as assert } from 'node:assert';
 import { join } from 'path';
 import { writeFile, mkdir, rm } from 'fs/promises';
@@ -29,7 +29,7 @@ import {
   formatDuration,
   PathCache,
   globalPathCache
-} from '../dist/index.js';
+} from '../src/index.ts';
 
 const testDir = join(tmpdir(), 'shell-utils-test-' + Date.now());
 

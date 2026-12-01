@@ -1,6 +1,6 @@
 // Regression tests for the 1.1.0 hardening pass. Every destructive test runs in a
 // fresh temporary directory.
-import { test, describe } from 'node:test';
+import { test, describe, afterAll } from 'vitest';
 import { strict as assert } from 'node:assert';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -15,7 +15,7 @@ import { gunzipSync } from 'node:zlib';
 import {
   createShell, createPathMatcher, glob, expandBraces, FileSystemOperations, ProcessOperations,
   TextOperations, GitPlugin, VERSION, isSubpath
-} from '../dist/index.js';
+} from '../src/index.ts';
 
 const run = promisify(execFile);
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -614,7 +614,7 @@ describe('CLI', () => {
   });
 });
 
-process.on('exit', () => {
+afterAll(() => {
   for (const name of readdirSync(tmpdir())) {
     if (name.startsWith('sc-hardening-')) {
       try {
