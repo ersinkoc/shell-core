@@ -1,7 +1,7 @@
 import { EventEmitter } from 'events';
-import type { 
-  ShellConfig, 
-  ShellCore, 
+import type {
+  ShellConfig,
+  ShellCore,
   IShellPlugin,
   CopyOptions,
   MoveOptions,
@@ -16,15 +16,25 @@ import type {
   FileWatcher,
   TransactionOptions,
   RetryOptions,
-  FileInfo
+  FileInfo,
 } from './types.js';
 import { FileSystemOperations } from './fs.js';
 import { ProcessOperations } from './process.js';
-import { TextOperations, type SedOptions, type HeadTailOptions, type SortOptions, type UniqOptions } from './text.js';
+import {
+  TextOperations,
+  type SedOptions,
+  type HeadTailOptions,
+  type SortOptions,
+  type UniqOptions,
+} from './text.js';
 import { PluginManager } from './plugins.js';
 import { Pipeline, FilePipeline, TextPipeline, type PipelineOptions } from './pipeline.js';
 import { createWatcher } from './watch.js';
-import { type Transaction, createTransactionManager, type TransactionManager } from './transaction.js';
+import {
+  type Transaction,
+  createTransactionManager,
+  type TransactionManager,
+} from './transaction.js';
 import { ShellError } from './errors.js';
 import { globalPathCache, getFileInfo, resolvePath, validatePath } from './utils.js';
 import { glob as globFiles, type GlobOptions } from './glob.js';
@@ -46,7 +56,7 @@ export class Shell extends EventEmitter implements ShellCore {
     encoding: 'utf8',
     trash: false,
     cache: true,
-    parallel: 4
+    parallel: 4,
   };
 
   private readonly fs: FileSystemOperations;
@@ -57,7 +67,7 @@ export class Shell extends EventEmitter implements ShellCore {
 
   constructor(config?: Partial<ShellConfig>) {
     super();
-    
+
     if (config) {
       this.configure(config);
     }
@@ -81,11 +91,11 @@ export class Shell extends EventEmitter implements ShellCore {
 
   public configure(config: Partial<ShellConfig>): void {
     this.config = { ...this.config, ...config };
-    
+
     if (config.cwd) {
       process.chdir(config.cwd);
     }
-    
+
     if (config.env) {
       Object.assign(process.env, config.env);
     }
@@ -105,7 +115,7 @@ export class Shell extends EventEmitter implements ShellCore {
       attempts,
       delay: 1000,
       backoff: 2,
-      shouldRetry: (error: Error) => error instanceof ShellError && error.recoverable
+      shouldRetry: (error: Error) => error instanceof ShellError && error.recoverable,
     };
   }
 
@@ -117,7 +127,7 @@ export class Shell extends EventEmitter implements ShellCore {
   public use(plugin: IShellPlugin): void {
     const namespaced = Object.entries(plugin.commands ?? {})
       .map(([fullName, handler]) => ({ fullName, handler, parts: fullName.split('.') }))
-      .filter(entry => entry.parts.length === 2);
+      .filter((entry) => entry.parts.length === 2);
 
     // Validate every namespace before the plugin is installed, so a rejected
     // plugin leaves no partial state behind.
@@ -126,13 +136,13 @@ export class Shell extends EventEmitter implements ShellCore {
     }
 
     this.plugins.use(plugin);
-    
+
     // Attach plugin commands to shell with namespace support
     for (const { fullName, handler, parts } of namespaced) {
       const target = this.pluginNamespace(parts[0]!, parts[1]!, fullName, true);
       target[parts[1]!] = handler.bind(plugin);
     }
-    
+
     this.emit('pluginInstalled', plugin.name);
   }
 
@@ -141,10 +151,17 @@ export class Shell extends EventEmitter implements ShellCore {
    * commands. Names that would reach the prototype chain or overwrite built-in
    * Shell members (`__proto__`, `constructor`, `copy`, ...) are rejected.
    */
-  private pluginNamespace(namespace: string, method: string, fullName: string, create: boolean): Record<string, unknown> {
+  private pluginNamespace(
+    namespace: string,
+    method: string,
+    fullName: string,
+    create: boolean
+  ): Record<string, unknown> {
     const forbidden = ['__proto__', 'constructor', 'prototype'];
     const self = this as unknown as Record<string, unknown>;
-    const existing = Object.prototype.hasOwnProperty.call(self, namespace) ? self[namespace] : undefined;
+    const existing = Object.prototype.hasOwnProperty.call(self, namespace)
+      ? self[namespace]
+      : undefined;
 
     if (
       !namespace ||
@@ -191,7 +208,7 @@ export class Shell extends EventEmitter implements ShellCore {
         }
       }
     }
-    
+
     this.plugins.unuse(pluginName);
     this.emit('pluginUninstalled', pluginName);
   }
@@ -215,7 +232,7 @@ export class Shell extends EventEmitter implements ShellCore {
   public async copy(source: string, dest: string, options?: CopyOptions): Promise<void> {
     const mergedOptions = {
       ...options,
-      retry: options?.retry ?? this.defaultRetry()
+      retry: options?.retry ?? this.defaultRetry(),
     };
 
     try {
@@ -232,7 +249,7 @@ export class Shell extends EventEmitter implements ShellCore {
   public async move(source: string, dest: string, options?: MoveOptions): Promise<void> {
     const mergedOptions = {
       ...options,
-      retry: options?.retry ?? this.defaultRetry()
+      retry: options?.retry ?? this.defaultRetry(),
     };
 
     try {
@@ -249,7 +266,7 @@ export class Shell extends EventEmitter implements ShellCore {
     const mergedOptions = {
       trash: this.config.trash,
       ...options,
-      retry: options?.retry ?? this.defaultRetry()
+      retry: options?.retry ?? this.defaultRetry(),
     };
 
     try {
@@ -266,7 +283,7 @@ export class Shell extends EventEmitter implements ShellCore {
     const mergedOptions = {
       recursive: true,
       ...options,
-      retry: options?.retry ?? this.defaultRetry()
+      retry: options?.retry ?? this.defaultRetry(),
     };
 
     try {
@@ -282,7 +299,7 @@ export class Shell extends EventEmitter implements ShellCore {
   public async touch(path: string, options?: TouchOptions): Promise<void> {
     const mergedOptions = {
       ...options,
-      retry: options?.retry ?? this.defaultRetry()
+      retry: options?.retry ?? this.defaultRetry(),
     };
 
     try {
@@ -301,14 +318,22 @@ export class Shell extends EventEmitter implements ShellCore {
     try {
       return await fsReadFile(resolved, { encoding });
     } catch (error) {
-      const shellError = ShellError.fromNodeError(error as NodeJS.ErrnoException, 'readFile', resolved);
+      const shellError = ShellError.fromNodeError(
+        error as NodeJS.ErrnoException,
+        'readFile',
+        resolved
+      );
       this.emit('error', shellError);
       throw shellError;
     }
   }
 
   /** Write a file, creating missing parent directories. */
-  public async writeFile(path: string, content: string | Uint8Array, encoding: BufferEncoding = 'utf8'): Promise<void> {
+  public async writeFile(
+    path: string,
+    content: string | Uint8Array,
+    encoding: BufferEncoding = 'utf8'
+  ): Promise<void> {
     const resolved = resolvePath(path);
     validatePath(resolved, 'writeFile');
     try {
@@ -316,7 +341,11 @@ export class Shell extends EventEmitter implements ShellCore {
       await fsWriteFile(resolved, content, typeof content === 'string' ? { encoding } : undefined);
       this.emit('operationComplete', { operation: 'writeFile', path: resolved });
     } catch (error) {
-      const shellError = ShellError.fromNodeError(error as NodeJS.ErrnoException, 'writeFile', resolved);
+      const shellError = ShellError.fromNodeError(
+        error as NodeJS.ErrnoException,
+        'writeFile',
+        resolved
+      );
       this.emit('error', shellError);
       throw shellError;
     }
@@ -331,7 +360,10 @@ export class Shell extends EventEmitter implements ShellCore {
    * Find files matching glob pattern(s) (`*`, `?`, `**`, `{a,b}`), relative to
    * `config.cwd` unless `options.cwd` is given. See {@link GlobOptions}.
    */
-  public async glob(patterns: string | readonly string[], options: GlobOptions = {}): Promise<string[]> {
+  public async glob(
+    patterns: string | readonly string[],
+    options: GlobOptions = {}
+  ): Promise<string[]> {
     return await globFiles(patterns, { cwd: this.config.cwd, ...options });
   }
 
@@ -348,7 +380,7 @@ export class Shell extends EventEmitter implements ShellCore {
       ...options,
       // Commands are not idempotent: they are only re-run when the caller asks for it
       // explicitly. A non-zero exit is returned as `{ success: false, code }`.
-      retry: options?.retry
+      retry: options?.retry,
     };
 
     try {
@@ -362,7 +394,11 @@ export class Shell extends EventEmitter implements ShellCore {
     }
   }
 
-  public async spawn(command: string, args?: readonly string[], options?: SpawnOptions): Promise<CommandResult> {
+  public async spawn(
+    command: string,
+    args?: readonly string[],
+    options?: SpawnOptions
+  ): Promise<CommandResult> {
     const mergedOptions = {
       cwd: this.config.cwd,
       env: this.config.env,
@@ -372,7 +408,7 @@ export class Shell extends EventEmitter implements ShellCore {
       shell: false, // spawn defaults to false unless explicitly set
       silent: this.config.silent,
       ...options,
-      retry: options?.retry
+      retry: options?.retry,
     };
 
     try {
@@ -399,7 +435,9 @@ export class Shell extends EventEmitter implements ShellCore {
   }
 
   public async parallel(
-    commands: readonly string[] | readonly { command: string; args?: readonly string[]; options?: SpawnOptions }[],
+    commands:
+      | readonly string[]
+      | readonly { command: string; args?: readonly string[]; options?: SpawnOptions }[],
     options?: { concurrency?: number; failFast?: boolean }
   ): Promise<CommandResult[]> {
     const mergedOptions = {
@@ -412,8 +450,8 @@ export class Shell extends EventEmitter implements ShellCore {
         maxBuffer: this.config.maxBuffer,
         encoding: this.config.encoding,
         shell: this.config.shell,
-        silent: this.config.silent
-      }
+        silent: this.config.silent,
+      },
     };
 
     try {
@@ -428,7 +466,11 @@ export class Shell extends EventEmitter implements ShellCore {
   }
 
   // Text processing operations
-  public async grep(pattern: string | RegExp, files: string | readonly string[], options?: GrepOptions): Promise<string[]> {
+  public async grep(
+    pattern: string | RegExp,
+    files: string | readonly string[],
+    options?: GrepOptions
+  ): Promise<string[]> {
     try {
       const results = await this.text.grep(pattern, files, options);
       this.emit('operationComplete', { operation: 'grep', pattern, files, results });
@@ -440,10 +482,20 @@ export class Shell extends EventEmitter implements ShellCore {
     }
   }
 
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- public API: the 1.x signature (SedOptions)
-  public async sed(pattern: string | RegExp, replacement: string, files: string | readonly string[], options?: any): Promise<string> {
+  public async sed(
+    pattern: string | RegExp,
+    replacement: string,
+    files: string | readonly string[],
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any -- public API: the 1.x signature (SedOptions)
+    options?: any
+  ): Promise<string> {
     try {
-      const results = await this.text.sed(pattern, replacement, files, options as SedOptions | undefined);
+      const results = await this.text.sed(
+        pattern,
+        replacement,
+        files,
+        options as SedOptions | undefined
+      );
       this.emit('operationComplete', { operation: 'sed', pattern, replacement, files, results });
       return results.join('\n');
     } catch (error) {
@@ -505,7 +557,9 @@ export class Shell extends EventEmitter implements ShellCore {
     }
   }
 
-  public async wc(files: string | readonly string[]): Promise<{ lines: number; words: number; chars: number; bytes: number; file: string }[]> {
+  public async wc(
+    files: string | readonly string[]
+  ): Promise<{ lines: number; words: number; chars: number; bytes: number; file: string }[]> {
     try {
       const results = await this.text.wc(files);
       this.emit('operationComplete', { operation: 'wc', files, results });
@@ -522,7 +576,7 @@ export class Shell extends EventEmitter implements ShellCore {
     return new Pipeline(this, {
       parallel: this.config.parallel,
       verbose: this.config.verbose,
-      ...options
+      ...options,
     });
   }
 
@@ -530,7 +584,7 @@ export class Shell extends EventEmitter implements ShellCore {
     return new FilePipeline(this, {
       parallel: this.config.parallel,
       verbose: this.config.verbose,
-      ...options
+      ...options,
     });
   }
 
@@ -538,7 +592,7 @@ export class Shell extends EventEmitter implements ShellCore {
     return new TextPipeline(this, {
       parallel: this.config.parallel,
       verbose: this.config.verbose,
-      ...options
+      ...options,
     });
   }
 
@@ -560,8 +614,8 @@ export class Shell extends EventEmitter implements ShellCore {
   } {
     return {
       cacheSize: globalPathCache.size(),
-      plugins: this.plugins.listPlugins().map(p => p.name),
-      config: this.getConfig()
+      plugins: this.plugins.listPlugins().map((p) => p.name),
+      config: this.getConfig(),
     };
   }
 
@@ -575,51 +629,54 @@ export class Shell extends EventEmitter implements ShellCore {
   public watch(paths: string | readonly string[], options?: WatchOptions): FileWatcher {
     const watchOptions: WatchOptions = {
       cwd: this.config.cwd,
-      ...options
+      ...options,
     };
-    
+
     const watcher = createWatcher(paths, watchOptions, this.config);
-    
+
     // Forward watcher events to shell events
     watcher.on('change', (path, stats?: unknown) => {
       this.emit('fileChanged', { path, stats, timestamp: new Date() });
     });
-    
+
     watcher.on('add', (path, stats?: unknown) => {
       this.emit('fileAdded', { path, stats, timestamp: new Date() });
     });
-    
+
     watcher.on('unlink', (path) => {
       this.emit('fileRemoved', { path, timestamp: new Date() });
     });
-    
+
     watcher.on('addDir', (path, stats?: unknown) => {
       this.emit('directoryAdded', { path, stats, timestamp: new Date() });
     });
-    
+
     watcher.on('unlinkDir', (path) => {
       this.emit('directoryRemoved', { path, timestamp: new Date() });
     });
-    
+
     watcher.on('error', (error: unknown) => {
       this.emit('watchError', error);
       if (this.config.fatal) throw error;
     });
-    
+
     watcher.on('ready', () => {
       this.emit('watchReady', { paths, options: watchOptions });
     });
-    
+
     return watcher;
   }
 
   // Transaction support with rollback capabilities
-  public async transaction<T>(fn: (tx: Transaction) => Promise<T>, options?: TransactionOptions): Promise<T> {
+  public async transaction<T>(
+    fn: (tx: Transaction) => Promise<T>,
+    options?: TransactionOptions
+  ): Promise<T> {
     const tx = this.transactionManager.begin(options);
-    
+
     try {
       const result = await fn(tx);
-      
+
       // Commit unless the callback already committed or rolled back itself.
       // (Previously `autoCommit: true` skipped the commit entirely, leaving the
       // transaction open and its backups on disk.)
@@ -627,9 +684,8 @@ export class Shell extends EventEmitter implements ShellCore {
       if (state === 'pending' || state === 'running' || state === 'timedout') {
         await tx.commit();
       }
-      
+
       return result;
-      
     } catch (error) {
       await tx.rollback();
       throw error;

@@ -1,39 +1,39 @@
-import { 
-  copyFile, 
-  mkdir as fsMkdir, 
-  readdir, 
-  unlink, 
-  rmdir, 
-  rename, 
-  utimes, 
+import {
+  copyFile,
+  mkdir as fsMkdir,
+  readdir,
+  unlink,
+  rmdir,
+  rename,
+  utimes,
   chmod,
   writeFile,
   symlink,
   readlink,
   realpath,
-  stat as fsStat
+  stat as fsStat,
 } from 'fs/promises';
 import type { Stats } from 'fs';
 import { homedir } from 'os';
 import { createReadStream, createWriteStream } from 'fs';
 import { pipeline } from 'stream/promises';
 import { basename, join, parse, resolve as resolveNative } from 'path';
-import type { 
-  CopyOptions, 
-  MoveOptions, 
-  RemoveOptions, 
-  MkdirOptions, 
-  TouchOptions
+import type {
+  CopyOptions,
+  MoveOptions,
+  RemoveOptions,
+  MkdirOptions,
+  TouchOptions,
 } from './types.js';
 import { ShellError, withRetry } from './errors.js';
-import { 
-  resolvePath, 
-  validatePath, 
-  pathExists, 
-  getFileInfo, 
+import {
+  resolvePath,
+  validatePath,
+  pathExists,
+  getFileInfo,
   isSubpath,
   getParentDir,
-  isWindows
+  isWindows,
 } from './utils.js';
 
 /** Strip trailing path separators (but keep a filesystem root such as `/` or `C:/`). */
@@ -59,11 +59,13 @@ function samePath(a: string, b: string): boolean {
  */
 function assertSafeRemoveTarget(path: string): void {
   const target = resolveNative(path);
-  const reason =
-    samePath(target, parse(target).root) ? 'the filesystem root' :
-    samePath(target, homedir()) ? 'the home directory' :
-    samePath(target, process.cwd()) || isSubpath(target, process.cwd()) ? 'the current working directory or one of its parents' :
-    undefined;
+  const reason = samePath(target, parse(target).root)
+    ? 'the filesystem root'
+    : samePath(target, homedir())
+      ? 'the home directory'
+      : samePath(target, process.cwd()) || isSubpath(target, process.cwd())
+        ? 'the current working directory or one of its parents'
+        : undefined;
 
   if (reason) {
     throw new ShellError(
@@ -79,10 +81,10 @@ export class FileSystemOperations {
   public async copy(source: string, dest: string, options: CopyOptions = {}): Promise<void> {
     const resolvedSource = stripTrailingSeparators(resolvePath(source));
     let resolvedDest = stripTrailingSeparators(resolvePath(dest));
-    
+
     validatePath(resolvedSource, 'copy');
     validatePath(resolvedDest, 'copy');
-    
+
     // Prevent copying to subdirectory of source
     if (isSubpath(resolvedSource, resolvedDest)) {
       throw new ShellError(
@@ -95,11 +97,11 @@ export class FileSystemOperations {
 
     // Like `cp file dir`: a file copied onto an existing directory lands inside it.
     resolvedDest = await this.intoDirectory(resolvedSource, resolvedDest);
-    
+
     const operation = async (): Promise<void> => {
       await this.copyImpl(resolvedSource, resolvedDest, options);
     };
-    
+
     if (options.retry) {
       await withRetry(operation, options.retry, 'copy');
     } else {
@@ -128,29 +130,24 @@ export class FileSystemOperations {
 
   private async copyImpl(source: string, dest: string, options: CopyOptions): Promise<void> {
     const sourceInfo = await getFileInfo(source, options.followSymlinks ?? true);
-    
+
     if (!sourceInfo.isFile && !sourceInfo.isDirectory && !sourceInfo.isSymlink) {
-      throw new ShellError(
-        `Unsupported file type: ${source}`,
-        'INVALID_OPERATION',
-        'copy',
-        source
-      );
+      throw new ShellError(`Unsupported file type: ${source}`, 'INVALID_OPERATION', 'copy', source);
     }
-    
+
     // Check if destination exists and handle noClobber option
-    if (options.noClobber && await pathExists(dest)) {
+    if (options.noClobber && (await pathExists(dest))) {
       return;
     }
-    
+
     // Handle update option
-    if (options.update && await pathExists(dest)) {
+    if (options.update && (await pathExists(dest))) {
       const destInfo = await getFileInfo(dest);
       if (destInfo.mtime >= sourceInfo.mtime) {
         return;
       }
     }
-    
+
     if (sourceInfo.isDirectory) {
       if (!options.recursive) {
         throw new ShellError(
@@ -217,29 +214,30 @@ export class FileSystemOperations {
         throw ShellError.fromNodeError(error as NodeJS.ErrnoException, 'mkdir', dest);
       }
     }
-    
+
     const entries = await readdir(source, { withFileTypes: true });
-    
+
     for (const entry of entries) {
       const sourcePath = join(source, entry.name);
       const destPath = join(dest, entry.name);
-      
+
       if (entry.isSymbolicLink() && !options.followSymlinks) {
         await this.copySymlink(sourcePath, destPath);
         continue;
       }
 
       // Directories, regular files, and (when following links) link targets.
-      const entryInfo = entry.isSymbolicLink() || (!entry.isDirectory() && !entry.isFile())
-        ? await getFileInfo(sourcePath, true)
-        : undefined;
+      const entryInfo =
+        entry.isSymbolicLink() || (!entry.isDirectory() && !entry.isFile())
+          ? await getFileInfo(sourcePath, true)
+          : undefined;
       const isDirectory = entryInfo ? entryInfo.isDirectory : entry.isDirectory();
       const isFile = entryInfo ? entryInfo.isFile : entry.isFile();
 
       if (isDirectory) {
         await this.copyDirectory(sourcePath, destPath, options, chain);
       } else if (isFile) {
-        const fileInfo = entryInfo ?? await getFileInfo(sourcePath, true);
+        const fileInfo = entryInfo ?? (await getFileInfo(sourcePath, true));
         await this.copyFileWithProgress(sourcePath, destPath, fileInfo.size, options);
         await this.preserveAttributes(destPath, fileInfo, options);
       } else {
@@ -269,9 +267,9 @@ export class FileSystemOperations {
   }
 
   private async copyFileWithProgress(
-    source: string, 
-    dest: string, 
-    totalSize: number, 
+    source: string,
+    dest: string,
+    totalSize: number,
     options: CopyOptions
   ): Promise<void> {
     // For small files, use the fast copyFile API
@@ -286,13 +284,13 @@ export class FileSystemOperations {
         throw ShellError.fromNodeError(error as NodeJS.ErrnoException, 'copyFile', source);
       }
     }
-    
+
     // For large files or when progress is needed, use streams
     let bytesTransferred = 0;
-    
+
     const sourceStream = createReadStream(source);
     const destStream = createWriteStream(dest);
-    
+
     sourceStream.on('data', (chunk: Buffer | string) => {
       const bufferChunk = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
       bytesTransferred += bufferChunk.length;
@@ -300,7 +298,7 @@ export class FileSystemOperations {
         options.onProgress(bytesTransferred, totalSize);
       }
     });
-    
+
     try {
       await pipeline(sourceStream, destStream);
     } catch (error) {
@@ -311,26 +309,26 @@ export class FileSystemOperations {
   public async move(source: string, dest: string, options: MoveOptions = {}): Promise<void> {
     const resolvedSource = stripTrailingSeparators(resolvePath(source));
     let resolvedDest = stripTrailingSeparators(resolvePath(dest));
-    
+
     validatePath(resolvedSource, 'move');
     validatePath(resolvedDest, 'move');
-    
+
     if (resolvedSource === resolvedDest) {
       return; // No-op
     }
 
     // Like `mv file dir`: a file moved onto an existing directory lands inside it.
     resolvedDest = await this.intoDirectory(resolvedSource, resolvedDest);
-    
+
     // Check if destination exists and handle noClobber option
-    if (options.noClobber && await pathExists(resolvedDest)) {
+    if (options.noClobber && (await pathExists(resolvedDest))) {
       return;
     }
-    
+
     const operation = async (): Promise<void> => {
       await this.moveImpl(resolvedSource, resolvedDest, options);
     };
-    
+
     if (options.retry) {
       await withRetry(operation, options.retry, 'move');
     } else {
@@ -348,13 +346,13 @@ export class FileSystemOperations {
       }
     } catch (error) {
       const nodeError = error as NodeJS.ErrnoException;
-      
+
       // If rename fails due to cross-device move, fall back to copy + delete
       if (nodeError.code === 'EXDEV') {
-        await this.copy(source, dest, { 
-          recursive: true, 
+        await this.copy(source, dest, {
+          recursive: true,
           preserve: true,
-          ...(options.onProgress && { onProgress: options.onProgress })
+          ...(options.onProgress && { onProgress: options.onProgress }),
         });
         await this.remove(source, { recursive: true, force: true });
       } else {
@@ -369,8 +367,8 @@ export class FileSystemOperations {
     const resolvedPath = stripTrailingSeparators(resolvePath(path));
     validatePath(resolvedPath, 'remove');
     assertSafeRemoveTarget(resolvedPath);
-    
-    if (!await this.lexists(resolvedPath)) {
+
+    if (!(await this.lexists(resolvedPath))) {
       if (!options.force) {
         throw new ShellError(
           `Path does not exist: ${resolvedPath}`,
@@ -381,11 +379,11 @@ export class FileSystemOperations {
       }
       return;
     }
-    
+
     const operation = async (): Promise<void> => {
       await this.removeImpl(resolvedPath, options);
     };
-    
+
     if (options.retry) {
       await withRetry(operation, options.retry, 'remove');
     } else {
@@ -405,7 +403,7 @@ export class FileSystemOperations {
 
   private async removeImpl(path: string, options: RemoveOptions): Promise<void> {
     const fileInfo = await getFileInfo(path, false);
-    
+
     if (fileInfo.isDirectory) {
       if (!options.recursive) {
         throw new ShellError(
@@ -415,7 +413,7 @@ export class FileSystemOperations {
           path
         );
       }
-      
+
       await this.removeDirectory(path, options);
     } else {
       await this.removeFile(path, options);
@@ -434,21 +432,21 @@ export class FileSystemOperations {
       if (options.force && (error as NodeJS.ErrnoException).code === 'ENOENT') return;
       throw ShellError.fromNodeError(error as NodeJS.ErrnoException, 'readdir', path);
     }
-    
+
     for (const entry of entries) {
       const entryPath = join(path, entry.name);
-      
+
       if (entry.isDirectory()) {
         await this.removeDirectory(entryPath, options);
       } else {
         await this.removeFile(entryPath, options);
       }
-      
+
       if (options.onProgress) {
         options.onProgress(1, entries.length);
       }
     }
-    
+
     try {
       await rmdir(path);
     } catch (error) {
@@ -474,12 +472,12 @@ export class FileSystemOperations {
   public async mkdir(path: string, options: MkdirOptions = {}): Promise<void> {
     const resolvedPath = resolvePath(path);
     validatePath(resolvedPath, 'mkdir');
-    
+
     const operation = async (): Promise<void> => {
       try {
         await fsMkdir(resolvedPath, {
           recursive: options.recursive ?? false,
-          mode: options.mode
+          mode: options.mode,
         });
       } catch (error) {
         const nodeError = error as NodeJS.ErrnoException;
@@ -488,7 +486,7 @@ export class FileSystemOperations {
         }
       }
     };
-    
+
     if (options.retry) {
       await withRetry(operation, options.retry, 'mkdir');
     } else {
@@ -499,35 +497,35 @@ export class FileSystemOperations {
   public async touch(path: string, options: TouchOptions = {}): Promise<void> {
     const resolvedPath = resolvePath(path);
     validatePath(resolvedPath, 'touch');
-    
+
     const operation = async (): Promise<void> => {
       const now = new Date();
       const atime = options.atime ?? now;
       const mtime = options.mtime ?? now;
-      
+
       try {
         // If file doesn't exist, create it
-        if (!await pathExists(resolvedPath)) {
+        if (!(await pathExists(resolvedPath))) {
           // Ensure parent directory exists
           const parentDir = getParentDir(resolvedPath);
           if (parentDir !== resolvedPath) {
             await fsMkdir(parentDir, { recursive: true });
           }
-          
+
           await writeFile(resolvedPath, '');
-          
+
           if (options.mode !== undefined) {
             await chmod(resolvedPath, options.mode);
           }
         }
-        
+
         // Update timestamps
         await utimes(resolvedPath, atime, mtime);
       } catch (error) {
         throw ShellError.fromNodeError(error as NodeJS.ErrnoException, 'touch', resolvedPath);
       }
     };
-    
+
     if (options.retry) {
       await withRetry(operation, options.retry, 'touch');
     } else {

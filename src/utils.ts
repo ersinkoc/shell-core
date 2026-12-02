@@ -30,11 +30,11 @@ export function normalizePath(path: string): string {
 
 export function resolvePath(path: string, basePath?: string): string {
   const normalizedPath = normalizePath(path);
-  
+
   if (isAbsolute(normalizedPath)) {
     return normalizedPath;
   }
-  
+
   return resolve(basePath ?? process.cwd(), normalizedPath);
 }
 
@@ -42,27 +42,55 @@ export function validatePath(path: string, operation: string): void {
   if (!path || typeof path !== 'string' || path.trim() === '') {
     throw new ShellError(`Invalid path for ${operation}`, 'EINVAL', operation, path);
   }
-  
+
   // Check for null bytes and control characters
   // eslint-disable-next-line no-control-regex -- rejecting control characters is the point
   if (/[\0\x01-\x1f]/.test(path)) {
     throw new ShellError(`Invalid characters in path for ${operation}`, 'EINVAL', operation, path);
   }
-  
+
   // Check for Windows-specific invalid characters
   if (isWindows()) {
     if (/[<>"|?*]/.test(path)) {
-      throw new ShellError(`Invalid characters in path for ${operation}`, 'EINVAL', operation, path);
+      throw new ShellError(
+        `Invalid characters in path for ${operation}`,
+        'EINVAL',
+        operation,
+        path
+      );
     }
-    
+
     // Check for reserved names
     const basename = path.split(/[/\\]/).pop()?.toUpperCase() || '';
-    const reserved = ['CON', 'PRN', 'AUX', 'NUL', 'COM1', 'COM2', 'COM3', 'COM4', 'COM5', 'COM6', 'COM7', 'COM8', 'COM9', 'LPT1', 'LPT2', 'LPT3', 'LPT4', 'LPT5', 'LPT6', 'LPT7', 'LPT8', 'LPT9'];
-    if (reserved.some(name => basename === name || basename.startsWith(name + '.'))) {
+    const reserved = [
+      'CON',
+      'PRN',
+      'AUX',
+      'NUL',
+      'COM1',
+      'COM2',
+      'COM3',
+      'COM4',
+      'COM5',
+      'COM6',
+      'COM7',
+      'COM8',
+      'COM9',
+      'LPT1',
+      'LPT2',
+      'LPT3',
+      'LPT4',
+      'LPT5',
+      'LPT6',
+      'LPT7',
+      'LPT8',
+      'LPT9',
+    ];
+    if (reserved.some((name) => basename === name || basename.startsWith(name + '.'))) {
       throw new ShellError(`Reserved name in path for ${operation}`, 'EINVAL', operation, path);
     }
   }
-  
+
   // Check path length limits
   const maxPathLength = isWindows() ? 260 : 4096;
   if (path.length > maxPathLength) {
@@ -113,10 +141,10 @@ export async function isExecutable(path: string): Promise<boolean> {
 
 export async function getFileInfo(path: string, followSymlinks = true): Promise<FileInfo> {
   const resolvedPath = resolvePath(path);
-  
+
   try {
     const stats = followSymlinks ? await stat(resolvedPath) : await lstat(resolvedPath);
-    
+
     return {
       path: resolvedPath,
       size: stats.size,
@@ -126,14 +154,20 @@ export async function getFileInfo(path: string, followSymlinks = true): Promise<
       mode: stats.mode,
       atime: stats.atime,
       mtime: stats.mtime,
-      ctime: stats.ctime
+      ctime: stats.ctime,
     };
   } catch (error) {
     throw ShellError.fromNodeError(error as NodeJS.ErrnoException, 'stat', resolvedPath);
   }
 }
 
-export function parsePath(path: string): { dir: string; name: string; base: string; ext: string; root: string } {
+export function parsePath(path: string): {
+  dir: string;
+  name: string;
+  base: string;
+  ext: string;
+  root: string;
+} {
   return parse(normalizePath(path));
 }
 
@@ -164,7 +198,7 @@ export function changeExtension(path: string, newExt: string): string {
   return format({
     ...parsed,
     base: undefined,
-    ext: newExt.startsWith('.') ? newExt : `.${newExt}`
+    ext: newExt.startsWith('.') ? newExt : `.${newExt}`,
   });
 }
 
@@ -189,9 +223,9 @@ export function isSubpath(parent: string, child: string): boolean {
 export function getRelativePath(from: string, to: string): string {
   const fromPath = resolvePath(from);
   const toPath = resolvePath(to);
-  
+
   if (fromPath === toPath) return '';
-  
+
   // Use Node.js built-in relative function for proper cross-platform handling
   return relative(fromPath, toPath);
 }
@@ -210,16 +244,16 @@ export function createPathMatcher(
 
 export function formatBytes(bytes: number): string {
   if (bytes === 0) return '0 B';
-  
+
   const k = 1024;
   const sizes = ['B', 'KB', 'MB', 'GB', 'TB', 'PB'];
   const absBytes = Math.abs(bytes);
   const i = Math.floor(Math.log(absBytes) / Math.log(k));
-  
+
   if (absBytes < k) {
     return `${bytes} B`;
   }
-  
+
   const value = bytes / Math.pow(k, i);
   return `${value.toFixed(1)} ${sizes[i]}`;
 }
@@ -258,12 +292,12 @@ export class PathCache {
   public get<T>(key: string): T | undefined {
     const entry = this.cache.get(key);
     if (!entry) return undefined;
-    
+
     if (Date.now() - entry.timestamp > this.ttl) {
       this.cache.delete(key);
       return undefined;
     }
-    
+
     return entry.result as T;
   }
 
@@ -275,19 +309,19 @@ export class PathCache {
         this.cache.delete(firstKey);
       }
     }
-    
+
     this.cache.set(key, { result: value, timestamp: Date.now() });
   }
 
   public has(key: string): boolean {
     const entry = this.cache.get(key);
     if (!entry) return false;
-    
+
     if (Date.now() - entry.timestamp > this.ttl) {
       this.cache.delete(key);
       return false;
     }
-    
+
     return true;
   }
 

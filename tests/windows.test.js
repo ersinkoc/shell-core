@@ -9,7 +9,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { throughCmd } from './helpers/cmd-model.js';
 
-const state = vi.hoisted(() => ({ calls: [], children: [], taskkill: 'ok', autoClose: true, nextPid: 1000 }));
+const state = vi.hoisted(() => ({
+  calls: [],
+  children: [],
+  taskkill: 'ok',
+  autoClose: true,
+  nextPid: 1000,
+}));
 
 vi.mock('os', async (importOriginal) => {
   const actual = await importOriginal();
@@ -20,14 +26,26 @@ vi.mock('child_process', async (importOriginal) => {
   const record = (command, args) => {
     state.calls.push({ command, args });
     const child = Object.assign(new EventEmitter(), {
-      pid: ++state.nextPid, exitCode: null, signalCode: null, killedWith: [],
-      stdin: null, stdout: null, stderr: null,
-      kill(signal) { this.killedWith.push(signal); return true; }
+      pid: ++state.nextPid,
+      exitCode: null,
+      signalCode: null,
+      killedWith: [],
+      stdin: null,
+      stdout: null,
+      stderr: null,
+      kill(signal) {
+        this.killedWith.push(signal);
+        return true;
+      },
     });
     if (command === 'taskkill') {
-      const target = state.children.find(c => String(c.pid) === args[3]);
+      const target = state.children.find((c) => String(c.pid) === args[3]);
       process.nextTick(() => {
-        if (state.taskkill === 'missing') child.emit('error', Object.assign(new Error('spawn taskkill ENOENT'), { code: 'ENOENT' }));
+        if (state.taskkill === 'missing')
+          child.emit(
+            'error',
+            Object.assign(new Error('spawn taskkill ENOENT'), { code: 'ENOENT' })
+          );
         else child.emit('close', state.taskkill === 'ok' ? 0 : 128, null);
         if (state.taskkill === 'ok') target?.emit('close', 1, null);
       });
@@ -41,16 +59,40 @@ vi.mock('child_process', async (importOriginal) => {
   return { ...actual, spawn, default: { ...actual, spawn } };
 });
 
-const { ProcessOperations, quoteCmdArgument, isWindowsBatchFile } = await import('../src/process.ts');
+const { ProcessOperations, quoteCmdArgument, isWindowsBatchFile } =
+  await import('../src/process.ts');
 const ENV = { PATH: 'C:\\Windows', USERPROFILE: 'C:\\Users\\me', X: 'expanded' };
-const ARGS = ['', 'a b', '%PATH%', '100%', '%X%%X%', 'a&calc', 'a"&calc', 'x|y', '<in', 'out>', '^', '"q"', 'trail\\',
-  '\\"', 'C:\\Program Files\\x', '!X!', 'semi;colon', '(p)', 'é 中文'];
+const ARGS = [
+  '',
+  'a b',
+  '%PATH%',
+  '100%',
+  '%X%%X%',
+  'a&calc',
+  'a"&calc',
+  'x|y',
+  '<in',
+  'out>',
+  '^',
+  '"q"',
+  'trail\\',
+  '\\"',
+  'C:\\Program Files\\x',
+  '!X!',
+  'semi;colon',
+  '(p)',
+  'é 中文',
+];
 
 describe('cmd.exe quoting', () => {
   test('arguments reach the program unchanged and never act as operators or %VAR%', () => {
     for (const batch of [false, true]) {
-      const line = `prog ${ARGS.map(arg => quoteCmdArgument(arg, batch)).join(' ')}`;
-      assert.deepEqual(throughCmd(line, ENV, batch), { args: ARGS, operators: [] }, `batch=${batch}`);
+      const line = `prog ${ARGS.map((arg) => quoteCmdArgument(arg, batch)).join(' ')}`;
+      assert.deepEqual(
+        throughCmd(line, ENV, batch),
+        { args: ARGS, operators: [] },
+        `batch=${batch}`
+      );
     }
     // Batch files parse their arguments twice: single escaping would not be enough.
     assert.notDeepEqual(throughCmd(`prog ${quoteCmdArgument('a"&calc')}`, ENV, true).operators, []);
@@ -74,9 +116,15 @@ describe('cmd.exe quoting', () => {
     const p = new ProcessOperations();
     state.calls.length = 0;
     await p.spawn('prog', ['a&calc', '%X%'], { shell: true, silent: true });
-    assert.deepEqual(throughCmd(state.calls[0].command, ENV), { args: ['a&calc', '%X%'], operators: [] });
+    assert.deepEqual(throughCmd(state.calls[0].command, ENV), {
+      args: ['a&calc', '%X%'],
+      operators: [],
+    });
     state.calls.length = 0;
-    await assert.rejects(() => p.spawn('prog', ['a\nb'], { shell: true, silent: true }), err => err.code === 'EINVAL');
+    await assert.rejects(
+      () => p.spawn('prog', ['a\nb'], { shell: true, silent: true }),
+      (err) => err.code === 'EINVAL'
+    );
     assert.equal(state.calls.length, 0);
   });
 });
@@ -89,13 +137,16 @@ describe('process tree kill', () => {
       const result = await p.spawn('npm', ['test'], { timeout: 1, silent: true });
       const child = state.children.at(-1);
       assert.equal(result.timedOut, true);
-      assert.deepEqual(state.calls.at(-1), { command: 'taskkill', args: ['/T', '/F', '/PID', String(child.pid)] });
+      assert.deepEqual(state.calls.at(-1), {
+        command: 'taskkill',
+        args: ['/T', '/F', '/PID', String(child.pid)],
+      });
 
       const controller = new AbortController();
       const pending = p.spawn('npm', ['start'], { signal: controller.signal, silent: true });
       const aborted = state.children.at(-1);
       controller.abort();
-      await assert.rejects(pending, err => err.code === 'ABORT_ERR');
+      await assert.rejects(pending, (err) => err.code === 'ABORT_ERR');
       assert.deepEqual(state.calls.at(-1).args, ['/T', '/F', '/PID', String(aborted.pid)]);
     } finally {
       state.autoClose = true;
@@ -108,10 +159,13 @@ describe('process tree kill', () => {
       for (const mode of ['fail', 'missing']) {
         state.taskkill = mode;
         const controller = new AbortController();
-        const pending = new ProcessOperations().spawn('npm', ['x'], { signal: controller.signal, silent: true });
+        const pending = new ProcessOperations().spawn('npm', ['x'], {
+          signal: controller.signal,
+          silent: true,
+        });
         const child = state.children.at(-1);
         controller.abort();
-        await assert.rejects(pending, err => err.code === 'ABORT_ERR');
+        await assert.rejects(pending, (err) => err.code === 'ABORT_ERR');
         assert.deepEqual(child.killedWith, ['SIGTERM'], mode);
       }
     } finally {

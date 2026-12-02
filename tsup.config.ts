@@ -11,5 +11,5 @@ export default defineConfig({
   splitting: false,
   shims: false,
   // Keep class names (ShellError, Shell, ...) intact in the bundle.
-  keepNames: true
+  keepNames: true,
 });

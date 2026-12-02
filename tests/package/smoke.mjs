@@ -35,10 +35,20 @@ try {
 
   await assert.rejects(() => shell.remove(join(dir, 'missing.txt')), ShellError);
 
-  const bin = join('node_modules', '.bin', process.platform === 'win32' ? 'oxog-shell.cmd' : 'oxog-shell');
-  const version = execFileSync(bin, ['--version'], { encoding: 'utf8', shell: process.platform === 'win32' });
+  const bin = join(
+    'node_modules',
+    '.bin',
+    process.platform === 'win32' ? 'oxog-shell.cmd' : 'oxog-shell'
+  );
+  const version = execFileSync(bin, ['--version'], {
+    encoding: 'utf8',
+    shell: process.platform === 'win32',
+  });
   assert.equal(version.trim(), `@oxog/shell-core v${pkg.version}`);
-  const help = execFileSync(bin, ['--help'], { encoding: 'utf8', shell: process.platform === 'win32' });
+  const help = execFileSync(bin, ['--help'], {
+    encoding: 'utf8',
+    shell: process.platform === 'win32',
+  });
   assert.match(help, /USAGE:/);
 } finally {
   rmSync(dir, { recursive: true, force: true });

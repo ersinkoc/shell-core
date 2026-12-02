@@ -5,16 +5,33 @@ import { strict as assert } from 'node:assert';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import {
-  mkdtempSync, mkdirSync, writeFileSync, existsSync, readFileSync, symlinkSync,
-  statSync, utimesSync, chmodSync, readdirSync, rmSync
+  mkdtempSync,
+  mkdirSync,
+  writeFileSync,
+  existsSync,
+  readFileSync,
+  symlinkSync,
+  statSync,
+  utimesSync,
+  chmodSync,
+  readdirSync,
+  rmSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gunzipSync } from 'node:zlib';
 import {
-  createShell, createPathMatcher, glob, expandBraces, FileSystemOperations, ProcessOperations,
-  TextOperations, GitPlugin, VERSION, isSubpath
+  createShell,
+  createPathMatcher,
+  glob,
+  expandBraces,
+  FileSystemOperations,
+  ProcessOperations,
+  TextOperations,
+  GitPlugin,
+  VERSION,
+  isSubpath,
 } from '../src/index.ts';
 
 const run = promisify(execFile);
@@ -34,7 +51,13 @@ describe('package metadata', () => {
 });
 
 describe('command injection', { skip: isWin }, () => {
-  for (const payload of ["ls; touch 'MARKER'", 'ls$(touch MARKER)', 'ls`touch MARKER`', 'ls && touch MARKER', 'ls | touch MARKER']) {
+  for (const payload of [
+    "ls; touch 'MARKER'",
+    'ls$(touch MARKER)',
+    'ls`touch MARKER`',
+    'ls && touch MARKER',
+    'ls | touch MARKER',
+  ]) {
     test(`which() does not run shell syntax: ${payload}`, async () => {
       const dir = temp();
       const marker = join(dir, 'pwned');
@@ -64,9 +87,22 @@ describe('command injection', { skip: isWin }, () => {
   test('spawn() in shell mode quotes every argument and runs the command once', async () => {
     const dir = temp();
     const marker = join(dir, 'pwned');
-    const args = ["it's", '', 'a b', '$HOME', `$(touch '${marker}')`, `\`touch '${marker}'\``, `x; touch '${marker}'`, 'line1\nline2'];
+    const args = [
+      "it's",
+      '',
+      'a b',
+      '$HOME',
+      `$(touch '${marker}')`,
+      `\`touch '${marker}'\``,
+      `x; touch '${marker}'`,
+      'line1\nline2',
+    ];
     for (const shell of [true, '/bin/sh']) {
-      const result = await quiet().spawn(process.execPath, ['-e', 'console.log(JSON.stringify(process.argv.slice(1)))', ...args], { shell });
+      const result = await quiet().spawn(
+        process.execPath,
+        ['-e', 'console.log(JSON.stringify(process.argv.slice(1)))', ...args],
+        { shell }
+      );
       assert.equal(result.code, 0, `shell=${shell}: ${result.stderr}`);
       assert.deepEqual(JSON.parse(result.stdout), args, `shell=${shell}`);
       assert.equal(existsSync(marker), false, `shell=${shell}`);
@@ -78,7 +114,10 @@ describe('command injection', { skip: isWin }, () => {
   test('GitPlugin rejects option-like remotes and branches', async () => {
     const sh = quiet();
     sh.use(new GitPlugin());
-    await assert.rejects(() => sh.git.pull('--upload-pack=touch /tmp/x;', 'main'), /Invalid git remote/);
+    await assert.rejects(
+      () => sh.git.pull('--upload-pack=touch /tmp/x;', 'main'),
+      /Invalid git remote/
+    );
     await assert.rejects(() => sh.git.push('origin', '--force'), /Invalid git branch/);
     await assert.rejects(() => sh.git.checkout('--orphan'), /Invalid git branch/);
     await assert.rejects(() => sh.git.log({ limit: '1; rm -rf /' }), /Invalid git log limit/);
@@ -102,7 +141,7 @@ describe('exit status propagation', { skip: isWin }, () => {
     const sh = quiet();
     await assert.rejects(
       () => sh.exec('exit 4', { retry: { attempts: 2, delay: 1, backoff: 1 } }),
-      err => err.code === 'COMMAND_FAILED'
+      (err) => err.code === 'COMMAND_FAILED'
     );
   });
 
@@ -121,15 +160,21 @@ describe('exit status propagation', { skip: isWin }, () => {
     assert.equal(result.code, 143);
   });
 
-  test('spawn timeout escalates to SIGKILL when SIGTERM is ignored', { timeout: 15000 }, async () => {
-    const started = Date.now();
-    const result = await quiet().spawn('sh', ['-c', 'trap "" TERM; exec sleep 9'], { timeout: 200 });
-    const took = Date.now() - started;
-    assert.equal(result.signal, 'SIGKILL');
-    assert.equal(result.code, 137);
-    assert.equal(result.timedOut, true);
-    assert.ok(took < 8000, `took ${took}ms`);
-  });
+  test(
+    'spawn timeout escalates to SIGKILL when SIGTERM is ignored',
+    { timeout: 15000 },
+    async () => {
+      const started = Date.now();
+      const result = await quiet().spawn('sh', ['-c', 'trap "" TERM; exec sleep 9'], {
+        timeout: 200,
+      });
+      const took = Date.now() - started;
+      assert.equal(result.signal, 'SIGKILL');
+      assert.equal(result.code, 137);
+      assert.equal(result.timedOut, true);
+      assert.ok(took < 8000, `took ${took}ms`);
+    }
+  );
 
   test('timeouts kill the whole process tree, not just the shell', { timeout: 20000 }, async () => {
     // Gone = no longer exists or a zombie (Linux /proc); elsewhere signal 0 is used.
@@ -146,28 +191,39 @@ describe('exit status propagation', { skip: isWin }, () => {
       }
     };
     const gone = async (pid) => {
-      for (let i = 0; i < 100 && exists(pid); i++) await new Promise(r => setTimeout(r, 50));
+      for (let i = 0; i < 100 && exists(pid); i++) await new Promise((r) => setTimeout(r, 50));
       return !exists(pid);
     };
     const dir = temp();
     const pidFile = join(dir, 'pid');
     const pids = [];
     try {
-      const execResult = await quiet().exec(`sleep 30 >/dev/null 2>&1 & echo $! > '${pidFile}'; wait`, { timeout: 300 });
+      const execResult = await quiet().exec(
+        `sleep 30 >/dev/null 2>&1 & echo $! > '${pidFile}'; wait`,
+        { timeout: 300 }
+      );
       pids.push(Number(readFileSync(pidFile, 'utf8')));
       assert.equal(execResult.timedOut, true);
       assert.equal(await gone(pids[0]), true, 'exec: background command survived the timeout');
 
       // The grandchild holds stdout open: spawn must still settle and kill it.
       const started = Date.now();
-      const spawnResult = await quiet().spawn('sh', ['-c', `sleep 30 & echo $! > '${pidFile}'; wait`], { timeout: 300 });
+      const spawnResult = await quiet().spawn(
+        'sh',
+        ['-c', `sleep 30 & echo $! > '${pidFile}'; wait`],
+        { timeout: 300 }
+      );
       pids.push(Number(readFileSync(pidFile, 'utf8')));
       assert.equal(spawnResult.timedOut, true);
       assert.ok(Date.now() - started < 10000, `spawn took ${Date.now() - started}ms`);
       assert.equal(await gone(pids[1]), true, 'spawn: background command survived the timeout');
     } finally {
       for (const pid of pids) {
-        try { process.kill(pid, 'SIGKILL'); } catch { /* already gone */ }
+        try {
+          process.kill(pid, 'SIGKILL');
+        } catch {
+          /* already gone */
+        }
       }
     }
   });
@@ -186,13 +242,17 @@ describe('exit status propagation', { skip: isWin }, () => {
       }
     };
     const gone = async (pid) => {
-      for (let i = 0; i < 100 && running(pid); i++) await new Promise(r => setTimeout(r, 50));
+      for (let i = 0; i < 100 && running(pid); i++) await new Promise((r) => setTimeout(r, 50));
       return !running(pid);
     };
     // Gate: the command has written its background process id.
     const pidFrom = async (file) => {
-      for (let i = 0; i < 200 && !(existsSync(file) && readFileSync(file, 'utf8').endsWith('\n')); i++) {
-        await new Promise(r => setTimeout(r, 25));
+      for (
+        let i = 0;
+        i < 200 && !(existsSync(file) && readFileSync(file, 'utf8').endsWith('\n'));
+        i++
+      ) {
+        await new Promise((r) => setTimeout(r, 25));
       }
       return Number(readFileSync(file, 'utf8'));
     };
@@ -200,30 +260,44 @@ describe('exit status propagation', { skip: isWin }, () => {
     const pids = [];
     try {
       for (const run of [
-        (signal, file) => quiet().exec(`sleep 30 >/dev/null 2>&1 & echo $! > '${file}'; wait`, { signal }),
-        (signal, file) => quiet().spawn('sh', ['-c', `sleep 30 & echo $! > '${file}'; wait`], { signal })
+        (signal, file) =>
+          quiet().exec(`sleep 30 >/dev/null 2>&1 & echo $! > '${file}'; wait`, { signal }),
+        (signal, file) =>
+          quiet().spawn('sh', ['-c', `sleep 30 & echo $! > '${file}'; wait`], { signal }),
       ]) {
         const file = join(dir, `pid${pids.length}`);
         const controller = new AbortController();
         const pending = run(controller.signal, file);
         pids.push(await pidFrom(file));
         controller.abort();
-        await assert.rejects(pending, err => err.code === 'ABORT_ERR' && err.message === 'The operation was aborted');
+        await assert.rejects(
+          pending,
+          (err) => err.code === 'ABORT_ERR' && err.message === 'The operation was aborted'
+        );
         assert.equal(await gone(pids.at(-1)), true, 'background command survived the abort');
       }
     } finally {
       for (const pid of pids) {
-        try { process.kill(pid, 'SIGKILL'); } catch { /* already gone */ }
+        try {
+          process.kill(pid, 'SIGKILL');
+        } catch {
+          /* already gone */
+        }
       }
     }
   });
 
   test('spawn() honours maxBuffer like exec()', async () => {
     const write = (n) => [process.execPath, ['-e', `process.stdout.write("x".repeat(${n}))`]];
-    const tooBig = err => err.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' && err.message === 'stdout maxBuffer length exceeded';
+    const tooBig = (err) =>
+      err.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' &&
+      err.message === 'stdout maxBuffer length exceeded';
     assert.equal((await quiet().spawn(...write(1000), { maxBuffer: 1000 })).stdout.length, 1000);
     await assert.rejects(() => quiet().spawn(...write(1001), { maxBuffer: 1000 }), tooBig);
-    await assert.rejects(() => createShell({ silent: true, maxBuffer: 1000 }).spawn(...write(1001)), tooBig);
+    await assert.rejects(
+      () => createShell({ silent: true, maxBuffer: 1000 }).spawn(...write(1001)),
+      tooBig
+    );
     await assert.rejects(() => quiet().spawn('yes', [], { maxBuffer: 64 * 1024 }), tooBig);
   });
 
@@ -242,7 +316,7 @@ describe('exit status propagation', { skip: isWin }, () => {
   test('parallel with failFast settles on the first failure', { timeout: 5000 }, async () => {
     await assert.rejects(
       () => quiet().parallel(['exit 1', 'true', 'true'], { concurrency: 1, failFast: true }),
-      err => err.code === 'COMMAND_FAILED'
+      (err) => err.code === 'COMMAND_FAILED'
     );
   });
 
@@ -253,7 +327,11 @@ describe('exit status propagation', { skip: isWin }, () => {
       process.stderr.write(JSON.stringify(r.map(x => [x.stdout.trim(), x.code])));`;
     const { stdout, stderr } = await run(process.execPath, ['--input-type=module', '-e', code]);
     assert.equal(stdout, '');
-    assert.deepEqual(JSON.parse(stderr), [['one', 0], ['two', 0], ['', 2]]);
+    assert.deepEqual(JSON.parse(stderr), [
+      ['one', 0],
+      ['two', 0],
+      ['', 2],
+    ]);
   });
 });
 
@@ -262,14 +340,20 @@ describe('command errors', () => {
     const missing = join(temp(), 'does-not-exist');
     for (const run of [
       () => quiet().exec('echo hi', { cwd: missing }),
-      () => quiet().spawn(process.execPath, ['-v'], { cwd: missing })
+      () => quiet().spawn(process.execPath, ['-v'], { cwd: missing }),
     ]) {
-      await assert.rejects(run, err => err.code === 'ENOENT' && err.path === missing &&
-        err.message === `Working directory does not exist: ${missing}`);
+      await assert.rejects(
+        run,
+        (err) =>
+          err.code === 'ENOENT' &&
+          err.path === missing &&
+          err.message === `Working directory does not exist: ${missing}`
+      );
     }
     await assert.rejects(
       () => quiet().spawn('definitely-not-a-command-xyz', [], { cwd: temp() }),
-      err => err.code === 'ENOENT' && err.message === 'Command not found: definitely-not-a-command-xyz'
+      (err) =>
+        err.code === 'ENOENT' && err.message === 'Command not found: definitely-not-a-command-xyz'
     );
   });
 });
@@ -290,7 +374,9 @@ describe('remove safety', () => {
     writeFileSync(join(dir, 'a', 'keep'), 'x');
     const code = `import { FileSystemOperations } from ${JSON.stringify(entry)};
       await new FileSystemOperations().remove('..', { recursive: true }).catch(e => process.stdout.write(e.message));`;
-    const { stdout } = await run(process.execPath, ['--input-type=module', '-e', code], { cwd: join(dir, 'a', 'b') });
+    const { stdout } = await run(process.execPath, ['--input-type=module', '-e', code], {
+      cwd: join(dir, 'a', 'b'),
+    });
     assert.match(stdout, /Refusing to remove/);
     assert.ok(existsSync(join(dir, 'a', 'keep')));
   });
@@ -300,7 +386,9 @@ describe('remove safety', () => {
     writeFileSync(join(fakeHome, '.bashrc'), 'x');
     const code = `import { FileSystemOperations } from ${JSON.stringify(entry)};
       await new FileSystemOperations().remove('~/', { recursive: true }).catch(e => process.stdout.write(e.message));`;
-    const { stdout } = await run(process.execPath, ['--input-type=module', '-e', code], { env: { ...process.env, HOME: fakeHome } });
+    const { stdout } = await run(process.execPath, ['--input-type=module', '-e', code], {
+      env: { ...process.env, HOME: fakeHome },
+    });
     assert.match(stdout, /Refusing to remove the home directory/);
     assert.ok(existsSync(join(fakeHome, '.bashrc')));
   });
@@ -310,7 +398,9 @@ describe('remove safety', () => {
     writeFileSync(join(dir, 'f'), 'x');
     const code = `import { FileSystemOperations } from ${JSON.stringify(entry)};
       await new FileSystemOperations().remove('.', { recursive: true }).catch(e => process.stdout.write(e.message));`;
-    const { stdout } = await run(process.execPath, ['--input-type=module', '-e', code], { cwd: dir });
+    const { stdout } = await run(process.execPath, ['--input-type=module', '-e', code], {
+      cwd: dir,
+    });
     assert.match(stdout, /Refusing to remove/);
     assert.ok(existsSync(join(dir, 'f')));
   });
@@ -332,17 +422,21 @@ describe('remove safety', () => {
     assert.equal(existsSync(join(dir, 'sandbox', 'link')), false);
   });
 
-  test('recursive remove unlinks nested symlinks without following them', { skip: isWin }, async () => {
-    const dir = temp();
-    mkdirSync(join(dir, 'outside'));
-    writeFileSync(join(dir, 'outside', 'precious'), 'x');
-    mkdirSync(join(dir, 'tree', 'loop'), { recursive: true });
-    symlinkSync(join(dir, 'outside'), join(dir, 'tree', 'escape'));
-    symlinkSync(join(dir, 'tree'), join(dir, 'tree', 'loop', 'back'));
-    await fsops.remove(join(dir, 'tree'), { recursive: true });
-    assert.equal(existsSync(join(dir, 'tree')), false);
-    assert.ok(existsSync(join(dir, 'outside', 'precious')));
-  });
+  test(
+    'recursive remove unlinks nested symlinks without following them',
+    { skip: isWin },
+    async () => {
+      const dir = temp();
+      mkdirSync(join(dir, 'outside'));
+      writeFileSync(join(dir, 'outside', 'precious'), 'x');
+      mkdirSync(join(dir, 'tree', 'loop'), { recursive: true });
+      symlinkSync(join(dir, 'outside'), join(dir, 'tree', 'escape'));
+      symlinkSync(join(dir, 'tree'), join(dir, 'tree', 'loop', 'back'));
+      await fsops.remove(join(dir, 'tree'), { recursive: true });
+      assert.equal(existsSync(join(dir, 'tree')), false);
+      assert.ok(existsSync(join(dir, 'outside', 'precious')));
+    }
+  );
 
   test('dangling symlinks can be removed', { skip: isWin }, async () => {
     const dir = temp();
@@ -351,19 +445,26 @@ describe('remove safety', () => {
     assert.deepEqual(readdirSync(dir), []);
   });
 
-  test('force does not hide permission errors (partial failure is reported)', { skip: isWin || process.getuid?.() === 0 }, async () => {
-    const dir = temp();
-    mkdirSync(join(dir, 'tree', 'locked'), { recursive: true });
-    writeFileSync(join(dir, 'tree', 'locked', 'f'), 'x');
-    chmodSync(join(dir, 'tree', 'locked'), 0o555);
-    try {
-      await assert.rejects(() => fsops.remove(join(dir, 'tree'), { recursive: true, force: true }), err => err.code === 'EACCES');
-    } finally {
-      chmodSync(join(dir, 'tree', 'locked'), 0o755);
+  test(
+    'force does not hide permission errors (partial failure is reported)',
+    { skip: isWin || process.getuid?.() === 0 },
+    async () => {
+      const dir = temp();
+      mkdirSync(join(dir, 'tree', 'locked'), { recursive: true });
+      writeFileSync(join(dir, 'tree', 'locked', 'f'), 'x');
+      chmodSync(join(dir, 'tree', 'locked'), 0o555);
+      try {
+        await assert.rejects(
+          () => fsops.remove(join(dir, 'tree'), { recursive: true, force: true }),
+          (err) => err.code === 'EACCES'
+        );
+      } finally {
+        chmodSync(join(dir, 'tree', 'locked'), 0o755);
+      }
+      await fsops.remove(join(dir, 'tree'), { recursive: true, force: true });
+      assert.equal(existsSync(join(dir, 'tree')), false);
     }
-    await fsops.remove(join(dir, 'tree'), { recursive: true, force: true });
-    assert.equal(existsSync(join(dir, 'tree')), false);
-  });
+  );
 });
 
 describe('copy and move', () => {
@@ -392,19 +493,24 @@ describe('copy and move', () => {
 
     symlinkSync(join(dir, 'src'), join(dir, 'src', 'self'));
     await assert.rejects(
-      () => fsops.copy(join(dir, 'src'), join(dir, 'dst2'), { recursive: true, followSymlinks: true }),
-      err => err.code === 'ELOOP'
+      () =>
+        fsops.copy(join(dir, 'src'), join(dir, 'dst2'), { recursive: true, followSymlinks: true }),
+      (err) => err.code === 'ELOOP'
     );
   });
 
-  test('without followSymlinks, links are copied as links (pointing outside is kept as a link)', { skip: isWin }, async () => {
-    const dir = temp();
-    mkdirSync(join(dir, 'src'));
-    symlinkSync('/etc', join(dir, 'src', 'etc-link'));
-    await fsops.copy(join(dir, 'src'), join(dir, 'dst'), { recursive: true });
-    assert.ok(statSync(join(dir, 'dst', 'etc-link'), { throwIfNoEntry: false }));
-    assert.equal(readdirSync(join(dir, 'dst')).length, 1);
-  });
+  test(
+    'without followSymlinks, links are copied as links (pointing outside is kept as a link)',
+    { skip: isWin },
+    async () => {
+      const dir = temp();
+      mkdirSync(join(dir, 'src'));
+      symlinkSync('/etc', join(dir, 'src', 'etc-link'));
+      await fsops.copy(join(dir, 'src'), join(dir, 'dst'), { recursive: true });
+      assert.ok(statSync(join(dir, 'dst', 'etc-link'), { throwIfNoEntry: false }));
+      assert.equal(readdirSync(join(dir, 'dst')).length, 1);
+    }
+  );
 
   test('copying a file onto an existing directory places it inside', async () => {
     const dir = temp();
@@ -426,7 +532,10 @@ describe('copy and move', () => {
   test('copying a directory into itself is rejected', async () => {
     const dir = temp();
     mkdirSync(join(dir, 'a'));
-    await assert.rejects(() => fsops.copy(join(dir, 'a'), join(dir, 'a', 'b'), { recursive: true }), /into itself/);
+    await assert.rejects(
+      () => fsops.copy(join(dir, 'a'), join(dir, 'a', 'b'), { recursive: true }),
+      /into itself/
+    );
   });
 
   test('isSubpath works with either separator', () => {
@@ -453,14 +562,20 @@ describe('transactions', () => {
     const dir = temp();
     mkdirSync(join(dir, 'existing'));
     writeFileSync(join(dir, 'existing', 'precious.txt'), 'data');
-    const error = await tx(dir, async t => { await t.mkdir(join(dir, 'existing')); throw new Error('boom'); });
+    const error = await tx(dir, async (t) => {
+      await t.mkdir(join(dir, 'existing'));
+      throw new Error('boom');
+    });
     assert.equal(error.message, 'boom');
     assert.equal(readFileSync(join(dir, 'existing', 'precious.txt'), 'utf8'), 'data');
   });
 
   test('rollback of recursive mkdir removes only what it created', async () => {
     const dir = temp();
-    await tx(dir, async t => { await t.mkdir(join(dir, 'a', 'b', 'c'), { recursive: true }); throw new Error('boom'); });
+    await tx(dir, async (t) => {
+      await t.mkdir(join(dir, 'a', 'b', 'c'), { recursive: true });
+      throw new Error('boom');
+    });
     assert.equal(existsSync(join(dir, 'a')), false);
   });
 
@@ -468,7 +583,10 @@ describe('transactions', () => {
     const dir = temp();
     writeFileSync(join(dir, 'a'), 'new');
     writeFileSync(join(dir, 'b'), 'original');
-    await tx(dir, async t => { await t.copy(join(dir, 'a'), join(dir, 'b')); throw new Error('boom'); });
+    await tx(dir, async (t) => {
+      await t.copy(join(dir, 'a'), join(dir, 'b'));
+      throw new Error('boom');
+    });
     assert.equal(readFileSync(join(dir, 'b'), 'utf8'), 'original');
   });
 
@@ -476,7 +594,10 @@ describe('transactions', () => {
     const dir = temp();
     writeFileSync(join(dir, 'a'), 'A');
     writeFileSync(join(dir, 'b'), 'B');
-    await tx(dir, async t => { await t.move(join(dir, 'a'), join(dir, 'b')); throw new Error('boom'); });
+    await tx(dir, async (t) => {
+      await t.move(join(dir, 'a'), join(dir, 'b'));
+      throw new Error('boom');
+    });
     assert.equal(readFileSync(join(dir, 'a'), 'utf8'), 'A');
     assert.equal(readFileSync(join(dir, 'b'), 'utf8'), 'B');
   });
@@ -485,13 +606,19 @@ describe('transactions', () => {
     const dir = temp();
     mkdirSync(join(dir, 'tree', 'sub'), { recursive: true });
     writeFileSync(join(dir, 'tree', 'sub', 'f'), 'data');
-    await tx(dir, async t => { await t.remove(join(dir, 'tree'), { recursive: true }); throw new Error('boom'); });
+    await tx(dir, async (t) => {
+      await t.remove(join(dir, 'tree'), { recursive: true });
+      throw new Error('boom');
+    });
     assert.equal(readFileSync(join(dir, 'tree', 'sub', 'f'), 'utf8'), 'data');
   });
 
   test('a failing tx.exec rolls the transaction back', { skip: isWin }, async () => {
     const dir = temp();
-    const error = await tx(dir, async t => { await t.writeFile(join(dir, 'created'), 'x'); await t.exec('exit 7'); });
+    const error = await tx(dir, async (t) => {
+      await t.writeFile(join(dir, 'created'), 'x');
+      await t.exec('exit 7');
+    });
     assert.equal(error.code, 'COMMAND_FAILED');
     assert.equal(existsSync(join(dir, 'created')), false);
   });
@@ -501,7 +628,13 @@ describe('transactions', () => {
     writeFileSync(join(dir, 'f'), 'orig');
     const sh = quiet();
     let handle;
-    await sh.transaction(async t => { handle = t; await t.writeFile(join(dir, 'f'), 'new'); }, { autoCommit: true, backupDir: join(dir, '.bk') });
+    await sh.transaction(
+      async (t) => {
+        handle = t;
+        await t.writeFile(join(dir, 'f'), 'new');
+      },
+      { autoCommit: true, backupDir: join(dir, '.bk') }
+    );
     assert.equal(handle.getState(), 'committed');
     assert.deepEqual(readdirSync(join(dir, '.bk')), []);
   });
@@ -510,7 +643,14 @@ describe('transactions', () => {
     const dir = temp();
     mkdirSync(join(dir, 'x'));
     writeFileSync(join(dir, 'x', 'f'), 'data');
-    await tx(dir, async t => { await t.remove(join(dir, 'x', 'f')); await t.copy(join(dir, 'x', 'f'), join(dir, 'y')); }, { dryRun: true });
+    await tx(
+      dir,
+      async (t) => {
+        await t.remove(join(dir, 'x', 'f'));
+        await t.copy(join(dir, 'x', 'f'), join(dir, 'y'));
+      },
+      { dryRun: true }
+    );
     assert.equal(existsSync(join(dir, '.bk')), false);
     assert.equal(existsSync(join(dir, 'y')), false);
     assert.ok(existsSync(join(dir, 'x', 'f')));
@@ -532,14 +672,24 @@ describe('text processing', () => {
     const dir = temp();
     writeFileSync(join(dir, 'f'), 'foo\nfoo\nfoo\nfoo\n');
     assert.equal((await quiet().grep(/foo/g, join(dir, 'f'))).length, 4);
-    assert.deepEqual(await new TextOperations().grep(/a/g, (writeFileSync(join(dir, 'g'), 'a\nb\n'), join(dir, 'g')), { multiline: true }), ['a']);
+    assert.deepEqual(
+      await new TextOperations().grep(
+        /a/g,
+        (writeFileSync(join(dir, 'g'), 'a\nb\n'), join(dir, 'g')),
+        { multiline: true }
+      ),
+      ['a']
+    );
   });
 
   test('grep maxMatches is a total across files', async () => {
     const dir = temp();
     writeFileSync(join(dir, 'f1'), 'x\n');
     writeFileSync(join(dir, 'f2'), 'x\nx\n');
-    assert.equal((await quiet().grep('x', [join(dir, 'f1'), join(dir, 'f2')], { maxMatches: 2 })).length, 2);
+    assert.equal(
+      (await quiet().grep('x', [join(dir, 'f1'), join(dir, 'f2')], { maxMatches: 2 })).length,
+      2
+    );
   });
 
   test('tail ignores the trailing newline and reads large files from the end', async () => {
@@ -550,14 +700,22 @@ describe('text processing', () => {
     assert.equal(await quiet().tail(join(dir, 'crlf'), { lines: 1 }), 'b');
     const big = Array.from({ length: 50000 }, (_, i) => `line ${i}`).join('\n');
     writeFileSync(join(dir, 'big'), big);
-    assert.equal(await quiet().tail(join(dir, 'big'), { lines: 3 }), 'line 49997\nline 49998\nline 49999');
+    assert.equal(
+      await quiet().tail(join(dir, 'big'), { lines: 3 }),
+      'line 49997\nline 49998\nline 49999'
+    );
     assert.equal(await quiet().tail(join(dir, 'big'), { bytes: 5 }), '49999');
     assert.equal(await quiet().head(join(dir, 'big'), { bytes: 6 }), 'line 0');
     assert.equal(await quiet().head(join(dir, 'big'), { lines: 2 }), 'line 0\nline 1');
   });
 
   test('TextPipeline grep with a global RegExp keeps every match', async () => {
-    assert.deepEqual(await quiet().textPipeline().grep(/a/g).execute(['a', 'a', 'a', 'a']), ['a', 'a', 'a', 'a']);
+    assert.deepEqual(await quiet().textPipeline().grep(/a/g).execute(['a', 'a', 'a', 'a']), [
+      'a',
+      'a',
+      'a',
+      'a',
+    ]);
   });
 
   test('TextPipeline unique() works when the pipeline is reused', async () => {
@@ -567,7 +725,13 @@ describe('text processing', () => {
   });
 
   test('TextPipeline filter awaits async predicates', async () => {
-    assert.deepEqual(await quiet().textPipeline().filter(async l => l === 'keep').execute(['keep', 'drop']), ['keep']);
+    assert.deepEqual(
+      await quiet()
+        .textPipeline()
+        .filter(async (l) => l === 'keep')
+        .execute(['keep', 'drop']),
+      ['keep']
+    );
   });
 });
 
@@ -575,14 +739,29 @@ describe('pipelines', () => {
   test('moveTo / remove reject instead of reporting success', async () => {
     const dir = temp();
     mkdirSync(join(dir, 'out'));
-    await assert.rejects(() => quiet().filePipeline().moveTo(join(dir, 'out')).execute([join(dir, 'missing.txt')]));
-    await assert.rejects(() => quiet().filePipeline().remove().execute([join(dir, 'missing.txt')]));
+    await assert.rejects(() =>
+      quiet()
+        .filePipeline()
+        .moveTo(join(dir, 'out'))
+        .execute([join(dir, 'missing.txt')])
+    );
+    await assert.rejects(() =>
+      quiet()
+        .filePipeline()
+        .remove()
+        .execute([join(dir, 'missing.txt')])
+    );
   });
 
   test('failFast: false reports failures through itemError', async () => {
     const errors = [];
-    const p = quiet().pipeline({ failFast: false }).map(x => { if (x === 2) throw new Error('bad'); return x; });
-    p.on('itemError', e => errors.push(e.input));
+    const p = quiet()
+      .pipeline({ failFast: false })
+      .map((x) => {
+        if (x === 2) throw new Error('bad');
+        return x;
+      });
+    p.on('itemError', (e) => errors.push(e.input));
     assert.deepEqual(await p.execute([1, 2, 3]), [1, 3]);
     assert.deepEqual(errors, [2]);
   });
@@ -590,9 +769,19 @@ describe('pipelines', () => {
   test('compress("gzip") writes a real gzip file; zip is rejected', async () => {
     const dir = temp();
     writeFileSync(join(dir, 'f.txt'), 'hello');
-    const [gz] = await quiet().filePipeline().compress('gzip').execute([join(dir, 'f.txt')]);
+    const [gz] = await quiet()
+      .filePipeline()
+      .compress('gzip')
+      .execute([join(dir, 'f.txt')]);
     assert.equal(gunzipSync(readFileSync(gz)).toString(), 'hello');
-    await assert.rejects(() => quiet().filePipeline().compress('zip').execute([join(dir, 'f.txt')]), /not supported/);
+    await assert.rejects(
+      () =>
+        quiet()
+          .filePipeline()
+          .compress('zip')
+          .execute([join(dir, 'f.txt')]),
+      /not supported/
+    );
   });
 
   test('filePipeline().glob() feeds matching files', async () => {
@@ -601,8 +790,15 @@ describe('pipelines', () => {
     writeFileSync(join(dir, 'src', 'a.js'), '1');
     writeFileSync(join(dir, 'src', 'deep', 'b.js'), '12345');
     writeFileSync(join(dir, 'src', 'c.txt'), '1');
-    const out = await quiet().filePipeline().glob('src/**/*.js', { cwd: dir }).filterBySize(3).execute();
-    assert.deepEqual(out.map(p => p.replace(/\\/g, '/').slice(dir.replace(/\\/g, '/').length + 1)), ['src/deep/b.js']);
+    const out = await quiet()
+      .filePipeline()
+      .glob('src/**/*.js', { cwd: dir })
+      .filterBySize(3)
+      .execute();
+    assert.deepEqual(
+      out.map((p) => p.replace(/\\/g, '/').slice(dir.replace(/\\/g, '/').length + 1)),
+      ['src/deep/b.js']
+    );
   });
 });
 
@@ -654,10 +850,16 @@ describe('glob matching', () => {
       const other = temp();
       writeFileSync(join(other, 'linked.js'), '');
       symlinkSync(other, join(dir, 'a', 'ext'));
-      assert.ok(!(await glob('**/*.js', { cwd: dir })).includes('a/ext/linked.js'), 'links not followed by default');
+      assert.ok(
+        !(await glob('**/*.js', { cwd: dir })).includes('a/ext/linked.js'),
+        'links not followed by default'
+      );
       const followed = await glob('**/*.js', { cwd: dir, followSymlinks: true });
       assert.ok(followed.includes('a/ext/linked.js'));
-      assert.ok(!followed.some(p => p.includes('loop/')), 'a link back to an ancestor is not descended');
+      assert.ok(
+        !followed.some((p) => p.includes('loop/')),
+        'a link back to an ancestor is not descended'
+      );
     }
     assert.deepEqual(await quiet().glob('top.js', { cwd: dir }), ['top.js']);
     assert.deepEqual(await glob('nope/*.js', { cwd: dir }), []);
@@ -667,8 +869,17 @@ describe('glob matching', () => {
 describe('shell API', () => {
   test('plugin command names cannot pollute prototypes or clobber methods', () => {
     const sh = quiet();
-    const plugin = (commands) => ({ name: `p${Math.random()}`, version: '1', commands, install() {}, uninstall() {} });
-    assert.throws(() => sh.use(plugin({ '__proto__.polluted': async () => 1 })), /reserved namespace/);
+    const plugin = (commands) => ({
+      name: `p${Math.random()}`,
+      version: '1',
+      commands,
+      install() {},
+      uninstall() {},
+    });
+    assert.throws(
+      () => sh.use(plugin({ '__proto__.polluted': async () => 1 })),
+      /reserved namespace/
+    );
     assert.throws(() => sh.use(plugin({ 'constructor.x': async () => 1 })), /reserved namespace/);
     assert.throws(() => sh.use(plugin({ 'copy.x': async () => 1 })), /reserved namespace/);
     assert.equal(typeof quiet().polluted, 'undefined');
@@ -683,7 +894,10 @@ describe('shell API', () => {
     await sh.writeFile(join(dir, 'nested', 'f.txt'), 'content');
     assert.equal(await sh.readFile(join(dir, 'nested', 'f.txt')), 'content');
     assert.equal((await sh.stat(join(dir, 'nested', 'f.txt'))).size, 7);
-    await assert.rejects(() => sh.readFile(join(dir, 'missing')), err => err.code === 'ENOENT');
+    await assert.rejects(
+      () => sh.readFile(join(dir, 'missing')),
+      (err) => err.code === 'ENOENT'
+    );
   });
 
   test('watcher closed during setup does not keep the process alive', async () => {
@@ -701,19 +915,23 @@ describe('shell API', () => {
     mkdirSync(join(dir, 'node_modules', 'pkg'), { recursive: true });
     mkdirSync(join(dir, 'src'));
     const w = quiet().watch(dir, { ignored: ['node_modules', '.git'], cwd: dir });
-    await new Promise(resolve => w.on('ready', resolve));
+    await new Promise((resolve) => w.on('ready', resolve));
     const watched = [...w.watchers.keys()];
     await w.close();
-    assert.equal(watched.some(p => p.includes('node_modules')), false);
-    assert.ok(watched.some(p => p.endsWith('src')));
+    assert.equal(
+      watched.some((p) => p.includes('node_modules')),
+      false
+    );
+    assert.ok(watched.some((p) => p.endsWith('src')));
   });
 });
 
 describe('CLI', () => {
-  const cli = (args, options = {}) => run(process.execPath, [bin, ...args], options).then(
-    r => ({ code: 0, ...r }),
-    e => ({ code: e.code, stdout: e.stdout, stderr: e.stderr })
-  );
+  const cli = (args, options = {}) =>
+    run(process.execPath, [bin, ...args], options).then(
+      (r) => ({ code: 0, ...r }),
+      (e) => ({ code: e.code, stdout: e.stdout, stderr: e.stderr })
+    );
 
   test('failed operations exit non-zero instead of printing success', async () => {
     const dir = temp();
@@ -734,11 +952,15 @@ describe('CLI', () => {
     assert.deepEqual(result.stdout.trim().split('\n'), ['b.js', 'src/a.js']);
   });
 
-  test('exec propagates the exit code and --version reports package.json', { skip: isWin }, async () => {
-    assert.equal((await cli(['exec', 'exit 5', '--silent'])).code, 5);
-    const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
-    assert.equal((await cli(['--version'])).stdout.trim(), `@oxog/shell-core v${pkg.version}`);
-  });
+  test(
+    'exec propagates the exit code and --version reports package.json',
+    { skip: isWin },
+    async () => {
+      assert.equal((await cli(['exec', 'exit 5', '--silent'])).code, 5);
+      const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
+      assert.equal((await cli(['--version'])).stdout.trim(), `@oxog/shell-core v${pkg.version}`);
+    }
+  );
 });
 
 afterAll(() => {

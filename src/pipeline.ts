@@ -51,7 +51,7 @@ export class Pipeline<T = string> extends EventEmitter {
       failFast: true,
       dryRun: false,
       verbose: false,
-      ...options
+      ...options,
     };
   }
 
@@ -59,9 +59,9 @@ export class Pipeline<T = string> extends EventEmitter {
     const step: AnyPipelineStep<unknown> = {
       type: 'transform' as const,
       name: name ?? `transform-${this.steps.length}`,
-      execute: fn as (input: unknown) => unknown
+      execute: fn as (input: unknown) => unknown,
     };
-    
+
     this.steps.push(step);
     return this as unknown as Pipeline<U>;
   }
@@ -70,9 +70,9 @@ export class Pipeline<T = string> extends EventEmitter {
     const step: FilterStep<T> = {
       type: 'filter',
       name: name ?? `filter-${this.steps.length}`,
-      execute: predicate
+      execute: predicate,
     };
-    
+
     this.steps.push(step);
     return this;
   }
@@ -81,9 +81,9 @@ export class Pipeline<T = string> extends EventEmitter {
     const step: MapStep<T, U> = {
       type: 'map',
       name: name ?? `map-${this.steps.length}`,
-      execute: fn
+      execute: fn,
     };
-    
+
     this.steps.push(step);
     return this as unknown as Pipeline<U>;
   }
@@ -101,12 +101,12 @@ export class Pipeline<T = string> extends EventEmitter {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- public API: step outputs are untyped
   public async execute(input: T[] | T): Promise<any[]> {
     const inputs = Array.isArray(input) ? input : [input];
-    
+
     if (this.options.dryRun) {
       this.emit('dryRun', {
-        steps: this.steps.map(s => s.name),
+        steps: this.steps.map((s) => s.name),
         inputs: inputs.length,
-        options: this.options
+        options: this.options,
       });
       return inputs;
     }
@@ -117,29 +117,29 @@ export class Pipeline<T = string> extends EventEmitter {
   private async executeSteps(inputs: unknown[]): Promise<unknown[]> {
     let currentData = inputs;
     for (const step of this.steps) step.reset?.();
-    
+
     // If no steps, just emit progress for the passthrough
     if (this.steps.length === 0) {
       this.emit('progress', inputs.length, inputs.length);
       return currentData;
     }
-    
+
     for (let stepIndex = 0; stepIndex < this.steps.length; stepIndex++) {
       const step = this.steps[stepIndex]!;
-      
+
       if (this.options.verbose) {
         this.emit('stepStart', { step: step.name, inputs: currentData.length });
       }
 
       try {
         currentData = await this.executeStep(step, currentData, stepIndex);
-        
+
         if (this.options.verbose) {
           this.emit('stepComplete', { step: step.name, outputs: currentData.length });
         }
       } catch (error) {
         this.emit('stepError', { step: step.name, error });
-        
+
         if (this.options.failFast) {
           // Preserve the original error code if it's a ShellError
           const errorCode = (error as { code?: ErrorCode }).code || 'INVALID_OPERATION';
@@ -167,15 +167,15 @@ export class Pipeline<T = string> extends EventEmitter {
     const concurrency = this.options.parallel ?? 4;
     const results: unknown[] = [];
     const errors: Error[] = [];
-    
+
     if (concurrency === 1 || inputs.length === 1) {
       // Sequential execution
       for (let i = 0; i < inputs.length; i++) {
         const input = inputs[i];
-        
+
         try {
           const result = await this.executeStepOnInput(step, input);
-          
+
           if (step.type === 'filter') {
             if (result) {
               results.push(input);
@@ -188,13 +188,13 @@ export class Pipeline<T = string> extends EventEmitter {
           this.reportItemError(step, input, error);
           if (this.options.failFast) break;
         }
-        
+
         this.emit('progress', i + 1, inputs.length);
       }
     } else {
       // Parallel execution
       const chunks = this.chunkArray(inputs, concurrency);
-      
+
       for (const chunk of chunks) {
         const chunkPromises = chunk.map(async (input, index) => {
           try {
@@ -204,9 +204,9 @@ export class Pipeline<T = string> extends EventEmitter {
             return { success: false, error, input, index };
           }
         });
-        
+
         const chunkResults = await Promise.all(chunkPromises);
-        
+
         for (const chunkResult of chunkResults) {
           if (chunkResult.success) {
             if (step.type === 'filter') {
@@ -222,9 +222,9 @@ export class Pipeline<T = string> extends EventEmitter {
             if (this.options.failFast) break;
           }
         }
-        
+
         if (this.options.failFast && errors.length > 0) break;
-        
+
         this.emit('progress', results.length, inputs.length);
       }
     }
@@ -246,7 +246,10 @@ export class Pipeline<T = string> extends EventEmitter {
     }
   }
 
-  private async executeStepOnInput(step: AnyPipelineStep<unknown>, input: unknown): Promise<unknown> {
+  private async executeStepOnInput(
+    step: AnyPipelineStep<unknown>,
+    input: unknown
+  ): Promise<unknown> {
     if (step.condition && !step.condition(input)) {
       return step.type === 'filter' ? false : input;
     }
@@ -269,8 +272,15 @@ export class Pipeline<T = string> extends EventEmitter {
  */
 interface PipelineShell {
   move(source: string, dest: string, options: { __internal: true }): Promise<void>;
-  copy(source: string, dest: string, options: { preserve?: boolean; noClobber?: boolean; __internal: true }): Promise<void>;
-  remove(path: string, options: { recursive: boolean; force?: boolean; trash?: boolean; __internal: true }): Promise<void>;
+  copy(
+    source: string,
+    dest: string,
+    options: { preserve?: boolean; noClobber?: boolean; __internal: true }
+  ): Promise<void>;
+  remove(
+    path: string,
+    options: { recursive: boolean; force?: boolean; trash?: boolean; __internal: true }
+  ): Promise<void>;
 }
 
 export class FilePipeline extends Pipeline<string> {
@@ -289,7 +299,7 @@ export class FilePipeline extends Pipeline<string> {
 
   public find(pattern: string): FilePipeline {
     const matcher = createPathMatcher(pattern);
-    return this.filter(path => {
+    return this.filter((path) => {
       // Extract filename from full path for matching
       const filename = path.split(/[/\\]/).pop() || path;
       return matcher(filename);
@@ -297,7 +307,10 @@ export class FilePipeline extends Pipeline<string> {
   }
 
   /** Keep files whose size is within [minSize, maxSize] bytes. Also accepts `{ min, max }`. */
-  public filterBySize(minSize?: number | { min?: number; max?: number }, maxSize?: number): FilePipeline {
+  public filterBySize(
+    minSize?: number | { min?: number; max?: number },
+    maxSize?: number
+  ): FilePipeline {
     const range: { min?: number; max?: number } =
       typeof minSize === 'object' && minSize !== null ? minSize : { min: minSize, max: maxSize };
     return this.filter(async (path: string) => {
@@ -314,37 +327,44 @@ export class FilePipeline extends Pipeline<string> {
 
   // eslint-disable-next-line @typescript-eslint/no-redundant-type-constituents -- the literals document the accepted type names
   public filterByType(type: 'file' | 'directory' | 'symlink' | string[] | string): FilePipeline {
-    return this.filter(async (path: string) => {
-      try {
-        const info = await getFileInfo(path);
-        
-        // Handle array of extensions
-        if (Array.isArray(type)) {
-          if (!info.isFile) return false;
-          const filename = path.split(/[/\\]/).pop() || '';
-          const ext = filename.split('.').pop()?.toLowerCase() || '';
-          return type.some(t => t.toLowerCase() === ext);
+    return this.filter(
+      async (path: string) => {
+        try {
+          const info = await getFileInfo(path);
+
+          // Handle array of extensions
+          if (Array.isArray(type)) {
+            if (!info.isFile) return false;
+            const filename = path.split(/[/\\]/).pop() || '';
+            const ext = filename.split('.').pop()?.toLowerCase() || '';
+            return type.some((t) => t.toLowerCase() === ext);
+          }
+
+          // Handle single extension
+          if (typeof type === 'string' && !['file', 'directory', 'symlink'].includes(type)) {
+            if (!info.isFile) return false;
+            const filename = path.split(/[/\\]/).pop() || '';
+            const ext = filename.split('.').pop()?.toLowerCase() || '';
+            return ext === type.toLowerCase();
+          }
+
+          // Handle standard file system types
+          switch (type) {
+            case 'file':
+              return info.isFile;
+            case 'directory':
+              return info.isDirectory;
+            case 'symlink':
+              return info.isSymlink;
+            default:
+              return false;
+          }
+        } catch {
+          return false;
         }
-        
-        // Handle single extension
-        if (typeof type === 'string' && !['file', 'directory', 'symlink'].includes(type)) {
-          if (!info.isFile) return false;
-          const filename = path.split(/[/\\]/).pop() || '';
-          const ext = filename.split('.').pop()?.toLowerCase() || '';
-          return ext === type.toLowerCase();
-        }
-        
-        // Handle standard file system types
-        switch (type) {
-          case 'file': return info.isFile;
-          case 'directory': return info.isDirectory;
-          case 'symlink': return info.isSymlink;
-          default: return false;
-        }
-      } catch {
-        return false;
-      }
-    }, `filterBy-${Array.isArray(type) ? type.join(',') : type}`) as FilePipeline;
+      },
+      `filterBy-${Array.isArray(type) ? type.join(',') : type}`
+    ) as FilePipeline;
   }
 
   public filterByAge(olderThan?: Date, newerThan?: Date): FilePipeline {
@@ -364,22 +384,22 @@ export class FilePipeline extends Pipeline<string> {
     return this.transform(async (path: string) => {
       const resolvedPath = resolvePath(path);
       const info = await getFileInfo(resolvedPath);
-      
+
       if (!info.isFile) return path;
-      
+
       const parts = resolvedPath.split(/[\\/]/);
       const filename = parts[parts.length - 1]!;
       const newFilename = fn(filename);
-      
+
       if (newFilename !== filename) {
         parts[parts.length - 1] = newFilename;
         const newPath = parts.join(process.platform === 'win32' ? '\\' : '/');
-        
+
         // Actually rename the file with __internal flag to ensure errors are thrown
         await this.ops.move(resolvedPath, newPath, { __internal: true });
         return newPath;
       }
-      
+
       return path;
     }, 'rename') as FilePipeline;
   }
@@ -396,7 +416,10 @@ export class FilePipeline extends Pipeline<string> {
     }, `moveTo-${destination}`) as FilePipeline;
   }
 
-  public copyTo(destination: string, options?: { preserve?: boolean; noClobber?: boolean }): FilePipeline {
+  public copyTo(
+    destination: string,
+    options?: { preserve?: boolean; noClobber?: boolean }
+  ): FilePipeline {
     return this.transform(async (path: string) => {
       const resolvedDest = resolvePath(destination);
       const filename = path.split(/[/\\]/).pop() || '';
@@ -433,7 +456,11 @@ export class FilePipeline extends Pipeline<string> {
       const source = resolvePath(path);
       const compressedPath = `${source}.gz`;
       try {
-        await streamPipeline(createReadStream(source), createGzip(), createWriteStream(compressedPath));
+        await streamPipeline(
+          createReadStream(source),
+          createGzip(),
+          createWriteStream(compressedPath)
+        );
       } catch (error) {
         throw ShellError.fromNodeError(error as NodeJS.ErrnoException, 'compress', source);
       }
@@ -447,12 +474,18 @@ export class FilePipeline extends Pipeline<string> {
    * `shell.filePipeline().glob('src/**\/*.ts').filterBySize(100).execute()`.
    * Matched paths are absolute.
    */
-  public glob(pattern: string | readonly string[], options: Omit<GlobOptions, 'absolute'> = {}): FilePipeline {
+  public glob(
+    pattern: string | readonly string[],
+    options: Omit<GlobOptions, 'absolute'> = {}
+  ): FilePipeline {
     this.globSources.push({ pattern, options });
     return this;
   }
 
-  private readonly globSources: { pattern: string | readonly string[]; options: Omit<GlobOptions, 'absolute'> }[] = [];
+  private readonly globSources: {
+    pattern: string | readonly string[];
+    options: Omit<GlobOptions, 'absolute'>;
+  }[] = [];
 
   /**
    * Run the pipeline. Paths matched by `glob()` sources are appended to `input`
@@ -463,7 +496,7 @@ export class FilePipeline extends Pipeline<string> {
     const given = input === undefined ? [] : Array.isArray(input) ? input : [input];
     const found: string[] = [];
     for (const source of this.globSources) {
-      found.push(...await glob(source.pattern, { ...source.options, absolute: true }));
+      found.push(...(await glob(source.pattern, { ...source.options, absolute: true })));
     }
     return await super.execute([...given, ...found]);
   }
@@ -488,12 +521,12 @@ export class TextPipeline extends Pipeline<string> {
   // Override execute to handle text operations on the entire input array
   public override async execute(input: string[] | string): Promise<string[]> {
     const inputs = Array.isArray(input) ? input : [input];
-    
+
     if (this.options.dryRun) {
       this.emit('dryRun', {
-        steps: this.steps.map(s => s.name),
+        steps: this.steps.map((s) => s.name),
         inputs: inputs.length,
-        options: this.options
+        options: this.options,
       });
       return inputs;
     }
@@ -501,14 +534,14 @@ export class TextPipeline extends Pipeline<string> {
     // For text operations, process the entire array as one unit
     let currentData: string[] = inputs;
     for (const step of this.steps) step.reset?.();
-    
+
     let hasSingleWrappingTransform = false;
-    
+
     for (const step of this.steps) {
       if (step.type === 'transform') {
         // Transform steps in TextPipeline process the entire array at once
         const result = await step.execute(currentData);
-        
+
         // Check if this is a wrapping transform that returns [value]
         if (Array.isArray(result) && result.length === 1) {
           // This is a wrapping transform step - unwrap for processing
@@ -522,23 +555,29 @@ export class TextPipeline extends Pipeline<string> {
         }
       } else if (step.type === 'filter') {
         // Predicates may be async: await them instead of treating the Promise as truthy.
-        const keep = await Promise.all(currentData.map(item => Promise.resolve(step.execute(item))));
+        const keep = await Promise.all(
+          currentData.map((item) => Promise.resolve(step.execute(item)))
+        );
         currentData = currentData.filter((_, i) => Boolean(keep[i]));
       } else if (step.type === 'map') {
-        const results = await Promise.all(currentData.map(item => step.execute(item)));
+        const results = await Promise.all(currentData.map((item) => step.execute(item)));
         currentData = results as string[];
       }
     }
-    
+
     // Only wrap if there's a single wrapping transform and no other operations
-    return hasSingleWrappingTransform ? [currentData] as unknown as string[] : currentData;
+    return hasSingleWrappingTransform ? ([currentData] as unknown as string[]) : currentData;
   }
 
-  public grep(pattern: string | RegExp, options?: { ignoreCase?: boolean; invert?: boolean }): TextPipeline {
-    const regex = typeof pattern === 'string' 
-      ? new RegExp(pattern, options?.ignoreCase ? 'i' : '')
-      : statelessRegex(pattern, options?.ignoreCase ? 'i' : '');
-    
+  public grep(
+    pattern: string | RegExp,
+    options?: { ignoreCase?: boolean; invert?: boolean }
+  ): TextPipeline {
+    const regex =
+      typeof pattern === 'string'
+        ? new RegExp(pattern, options?.ignoreCase ? 'i' : '')
+        : statelessRegex(pattern, options?.ignoreCase ? 'i' : '');
+
     return this.filter((line: string) => {
       const matches = regex.test(line);
       return options?.invert ? !matches : matches;
@@ -547,7 +586,7 @@ export class TextPipeline extends Pipeline<string> {
 
   public sed(pattern: string | RegExp, replacement: string): TextPipeline {
     const regex = typeof pattern === 'string' ? new RegExp(pattern, 'g') : pattern;
-    
+
     return this.map((line: string) => {
       return line.replace(regex, replacement);
     }, `sed-${pattern}`) as TextPipeline;
@@ -558,9 +597,9 @@ export class TextPipeline extends Pipeline<string> {
     const step = {
       name: `head-${lines}`,
       type: 'transform' as const,
-      execute: (input: string[]) => [input.slice(0, lines)]
+      execute: (input: string[]) => [input.slice(0, lines)],
     };
-    
+
     const newPipeline = new TextPipeline(this.shellInstance, this.options);
     newPipeline.steps = [...this.steps, step];
     return newPipeline;
@@ -571,24 +610,28 @@ export class TextPipeline extends Pipeline<string> {
     const step = {
       name: `tail-${lines}`,
       type: 'transform' as const,
-      execute: (input: string[]) => [input.slice(-lines)]
+      execute: (input: string[]) => [input.slice(-lines)],
     };
-    
+
     const newPipeline = new TextPipeline(this.shellInstance, this.options);
     newPipeline.steps = [...this.steps, step];
     return newPipeline;
   }
 
-  public sort(options?: { numeric?: boolean; reverse?: boolean; ignoreCase?: boolean }): TextPipeline {
+  public sort(options?: {
+    numeric?: boolean;
+    reverse?: boolean;
+    ignoreCase?: boolean;
+  }): TextPipeline {
     const step = {
       name: 'sort',
       type: 'transform' as const,
       execute: (input: string[]) => {
         const lines = [...input]; // Don't mutate original
-        
+
         lines.sort((a, b) => {
           let result: number;
-          
+
           if (options?.numeric) {
             result = parseFloat(a) - parseFloat(b);
           } else {
@@ -599,14 +642,14 @@ export class TextPipeline extends Pipeline<string> {
               result = a < b ? -1 : a > b ? 1 : 0;
             }
           }
-          
+
           return options?.reverse ? -result : result;
         });
-        
+
         return [lines];
-      }
+      },
     };
-    
+
     const newPipeline = new TextPipeline(this.shellInstance, this.options);
     newPipeline.steps = [...this.steps, step];
     return newPipeline;
@@ -628,9 +671,9 @@ export class TextPipeline extends Pipeline<string> {
         }
         seen.add(line);
         return true;
-      }
+      },
     };
-    
+
     this.steps.push(step);
     return this;
   }
@@ -639,9 +682,9 @@ export class TextPipeline extends Pipeline<string> {
     const step = {
       name: 'count',
       type: 'transform' as const,
-      execute: (input: string[]) => [input.length]
+      execute: (input: string[]) => [input.length],
     };
-    
+
     const newPipeline = new TextPipeline(this.shellInstance, this.options);
     newPipeline.steps = [...this.steps, step];
     return newPipeline as unknown as Pipeline<number>;
@@ -651,9 +694,9 @@ export class TextPipeline extends Pipeline<string> {
     const step = {
       name: 'join',
       type: 'transform' as const,
-      execute: (input: string[]) => [input.join(separator)]
+      execute: (input: string[]) => [input.join(separator)],
     };
-    
+
     const newPipeline = new TextPipeline(this.shellInstance, this.options);
     newPipeline.steps = [...this.steps, step];
     return newPipeline;

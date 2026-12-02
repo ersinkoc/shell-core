@@ -67,13 +67,13 @@ function parseArgs(args) {
   const parsed = {
     command: null,
     args: [],
-    options: {}
+    options: {},
   };
-  
+
   let i = 0;
   while (i < args.length) {
     const arg = args[i];
-    
+
     if (arg.startsWith('--')) {
       const [key, value] = arg.slice(2).split('=');
       if (value !== undefined) {
@@ -87,12 +87,24 @@ function parseArgs(args) {
       const flags = arg.slice(1);
       for (const flag of flags) {
         switch (flag) {
-          case 'h': parsed.options.help = true; break;
-          case 'v': parsed.options.version = true; break;
-          case 's': parsed.options.silent = true; break;
-          case 'r': parsed.options.recursive = true; break;
-          case 'f': parsed.options.force = true; break;
-          case 'p': parsed.options.preserve = true; break;
+          case 'h':
+            parsed.options.help = true;
+            break;
+          case 'v':
+            parsed.options.version = true;
+            break;
+          case 's':
+            parsed.options.silent = true;
+            break;
+          case 'r':
+            parsed.options.recursive = true;
+            break;
+          case 'f':
+            parsed.options.force = true;
+            break;
+          case 'p':
+            parsed.options.preserve = true;
+            break;
           default:
             if (i + 1 < args.length && !args[i + 1].startsWith('-')) {
               parsed.options[flag] = args[++i];
@@ -110,7 +122,7 @@ function parseArgs(args) {
     }
     i++;
   }
-  
+
   return parsed;
 }
 
@@ -118,19 +130,19 @@ async function executePipeline(yamlFile) {
   try {
     const content = await readFile(yamlFile, 'utf-8');
     // Simple YAML parser for basic pipeline definitions
-    const lines = content.split('\n').filter(line => line.trim() && !line.trim().startsWith('#'));
-    
+    const lines = content.split('\n').filter((line) => line.trim() && !line.trim().startsWith('#'));
+
     const shell = createShell({ silent: false, retries: 0 });
     let failures = 0;
-    
+
     console.log(`🔗 Executing pipeline: ${yamlFile}`);
-    
+
     for (const line of lines) {
       const trimmed = line.trim();
       if (trimmed.startsWith('- ')) {
         const command = trimmed.slice(2);
         console.log(`⚙️  ${command}`);
-        
+
         try {
           const result = await shell.exec(command);
           if (result.success) {
@@ -145,7 +157,7 @@ async function executePipeline(yamlFile) {
         }
       }
     }
-    
+
     if (failures > 0) {
       console.error(`❌ Pipeline completed with ${failures} failed step(s)`);
       process.exit(1);
@@ -159,24 +171,24 @@ async function executePipeline(yamlFile) {
 
 async function main() {
   const args = process.argv.slice(2);
-  
+
   if (args.length === 0) {
     await showHelp();
     return;
   }
-  
+
   const parsed = parseArgs(args);
-  
+
   if (parsed.options.help) {
     await showHelp();
     return;
   }
-  
+
   if (parsed.options.version) {
     await showVersion();
     return;
   }
-  
+
   const intOption = (value, fallback) => {
     const parsedValue = Number.parseInt(value, 10);
     return Number.isFinite(parsedValue) && parsedValue >= 0 ? parsedValue : fallback;
@@ -190,9 +202,9 @@ async function main() {
     fatal: true,
     parallel: intOption(parsed.options.parallel, 4) || 4,
     timeout: intOption(parsed.options.timeout, 30000),
-    retries: intOption(parsed.options.retry, 3)
+    retries: intOption(parsed.options.retry, 3),
   });
-  
+
   try {
     switch (parsed.command) {
       case 'exec': {
@@ -201,12 +213,12 @@ async function main() {
         }
         const command = parsed.args.join(' ');
         const result = await shell.exec(command, {
-          silent: parsed.options.silent
+          silent: parsed.options.silent,
         });
         process.exit(result.code);
         break;
       }
-      
+
       case 'copy': {
         if (parsed.args.length < 2) {
           throw new Error('copy requires source and destination');
@@ -216,24 +228,24 @@ async function main() {
           recursive: parsed.options.recursive,
           preserve: parsed.options.preserve,
           noClobber: parsed.options['no-clobber'],
-          followSymlinks: parsed.options['follow-symlinks']
+          followSymlinks: parsed.options['follow-symlinks'],
         });
         console.log(`✅ Copied ${source} to ${dest}`);
         break;
       }
-      
+
       case 'move': {
         if (parsed.args.length < 2) {
           throw new Error('move requires source and destination');
         }
         const [source, dest] = parsed.args;
         await shell.move(source, dest, {
-          noClobber: parsed.options['no-clobber']
+          noClobber: parsed.options['no-clobber'],
         });
         console.log(`✅ Moved ${source} to ${dest}`);
         break;
       }
-      
+
       case 'remove': {
         if (parsed.args.length === 0) {
           throw new Error('remove requires a path');
@@ -241,24 +253,24 @@ async function main() {
         const path = parsed.args[0];
         await shell.remove(path, {
           recursive: parsed.options.recursive,
-          force: parsed.options.force
+          force: parsed.options.force,
         });
         console.log(`✅ Removed ${path}`);
         break;
       }
-      
+
       case 'mkdir': {
         if (parsed.args.length === 0) {
           throw new Error('mkdir requires a path');
         }
         const path = parsed.args[0];
         await shell.mkdir(path, {
-          recursive: true
+          recursive: true,
         });
         console.log(`✅ Created directory ${path}`);
         break;
       }
-      
+
       case 'touch': {
         if (parsed.args.length === 0) {
           throw new Error('touch requires a path');
@@ -268,19 +280,19 @@ async function main() {
         console.log(`✅ Touched ${path}`);
         break;
       }
-      
+
       case 'grep': {
         if (parsed.args.length < 2) {
           throw new Error('grep requires pattern and files');
         }
         const [pattern, ...files] = parsed.args;
         const results = await shell.grep(pattern, files, {
-          ignoreCase: parsed.options['ignore-case']
+          ignoreCase: parsed.options['ignore-case'],
         });
-        results.forEach(line => console.log(line));
+        results.forEach((line) => console.log(line));
         break;
       }
-      
+
       case 'find': {
         if (parsed.args.length === 0) {
           throw new Error('find requires a pattern');
@@ -289,10 +301,10 @@ async function main() {
         // Like `find . -name <pattern>` when the pattern has no directory part.
         const globPattern = pattern.includes('/') ? pattern : `**/${pattern}`;
         const results = await shell.glob(globPattern, { onlyFiles: false });
-        results.forEach(file => console.log(file));
+        results.forEach((file) => console.log(file));
         break;
       }
-      
+
       case 'which': {
         if (parsed.args.length === 0) {
           throw new Error('which requires a command');
@@ -307,7 +319,7 @@ async function main() {
         }
         break;
       }
-      
+
       case 'pipeline': {
         if (parsed.args.length === 0) {
           throw new Error('pipeline requires a YAML file');
@@ -316,7 +328,7 @@ async function main() {
         await executePipeline(yamlFile);
         break;
       }
-      
+
       default:
         console.error(`Unknown command: ${parsed.command}`);
         console.log('Run "oxog-shell --help" for usage information');
@@ -328,7 +340,7 @@ async function main() {
   }
 }
 
-main().catch(error => {
+main().catch((error) => {
   console.error(`❌ Fatal error: ${error.message}`);
   process.exit(1);
 });

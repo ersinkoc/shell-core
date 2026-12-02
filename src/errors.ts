@@ -16,7 +16,7 @@ export class ShellError extends Error {
     super(message);
     this.name = 'ShellError';
     this.timestamp = new Date();
-    
+
     if (Error.captureStackTrace) {
       Error.captureStackTrace(this, ShellError);
     }
@@ -34,14 +34,18 @@ export class ShellError extends Error {
       details: this.details,
       recoverable: this.recoverable,
       timestamp: this.timestamp.toISOString(),
-      stack: this.stack
+      stack: this.stack,
     };
   }
 
-  public static fromNodeError(error: NodeJS.ErrnoException, operation: string, path?: string): ShellError {
+  public static fromNodeError(
+    error: NodeJS.ErrnoException,
+    operation: string,
+    path?: string
+  ): ShellError {
     const code = (error.code as ErrorCode) ?? 'INVALID_OPERATION';
     const recoverable = isRecoverableError(code);
-    
+
     return new ShellError(
       error.message,
       code,
@@ -114,9 +118,9 @@ export function isRecoverableError(code: ErrorCode): boolean {
     'ENFILE',
     'ENOSPC',
     'NETWORK_ERROR',
-    'TIMEOUT'
+    'TIMEOUT',
   ] as const;
-  
+
   return recoverableCodes.includes(code);
 }
 
@@ -140,13 +144,14 @@ export async function withRetry<T>(
     try {
       return await operation();
     } catch (error) {
-      const shellError = error instanceof ShellError
-        ? error
-        : new ShellError(
-            error instanceof Error ? error.message : String(error),
-            'INVALID_OPERATION',
-            operationName
-          );
+      const shellError =
+        error instanceof ShellError
+          ? error
+          : new ShellError(
+              error instanceof Error ? error.message : String(error),
+              'INVALID_OPERATION',
+              operationName
+            );
 
       lastError = shellError;
 
@@ -169,16 +174,19 @@ export async function withRetry<T>(
 
       const backoff = options.backoff ?? 1;
       const delay = options.delay * Math.pow(backoff, attempt - 1);
-      await new Promise(resolve => setTimeout(resolve, delay));
+      await new Promise((resolve) => setTimeout(resolve, delay));
     }
   }
 
   // BUG-004 FIX: This should never be reached due to the logic above,
   // but provide a safety net instead of using non-null assertion
-  throw lastError ?? new ShellError(
-    `Retry operation failed after ${options.attempts} attempts`,
-    'INVALID_OPERATION',
-    operationName
+  throw (
+    lastError ??
+    new ShellError(
+      `Retry operation failed after ${options.attempts} attempts`,
+      'INVALID_OPERATION',
+      operationName
+    )
   );
 }
 
@@ -189,7 +197,7 @@ export function createDefaultRetryOptions(): RetryOptions {
     backoff: 2,
     // BUG-005 FIX: Use proper type checking instead of unsafe 'as any' cast
     shouldRetry: (error) => error instanceof ShellError && error.recoverable,
-    onRetry: () => {}
+    onRetry: () => {},
   };
 }
 

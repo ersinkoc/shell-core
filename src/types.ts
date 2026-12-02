@@ -1,17 +1,17 @@
-export type ErrorCode = 
-  | 'ENOENT' 
-  | 'EACCES' 
-  | 'EEXIST' 
-  | 'ENOTDIR' 
-  | 'EISDIR' 
-  | 'EMFILE' 
-  | 'ENFILE' 
-  | 'ENOTEMPTY' 
-  | 'EBUSY' 
-  | 'EXDEV' 
-  | 'ENOSPC' 
-  | 'EROFS' 
-  | 'ELOOP' 
+export type ErrorCode =
+  | 'ENOENT'
+  | 'EACCES'
+  | 'EEXIST'
+  | 'ENOTDIR'
+  | 'EISDIR'
+  | 'EMFILE'
+  | 'ENFILE'
+  | 'ENOTEMPTY'
+  | 'EBUSY'
+  | 'EXDEV'
+  | 'ENOSPC'
+  | 'EROFS'
+  | 'ELOOP'
   | 'ENAMETOOLONG'
   | 'EINVAL'
   | 'INVALID_PATH'
@@ -87,7 +87,15 @@ export interface ExecOptions {
 }
 
 export interface SpawnOptions extends ExecOptions {
-  readonly stdio?: 'pipe' | 'inherit' | 'ignore' | readonly ['pipe' | 'inherit' | 'ignore', 'pipe' | 'inherit' | 'ignore', 'pipe' | 'inherit' | 'ignore'];
+  readonly stdio?:
+    | 'pipe'
+    | 'inherit'
+    | 'ignore'
+    | readonly [
+        'pipe' | 'inherit' | 'ignore',
+        'pipe' | 'inherit' | 'ignore',
+        'pipe' | 'inherit' | 'ignore',
+      ];
   readonly detached?: boolean;
   readonly windowsHide?: boolean;
   readonly killSignal?: NodeJS.Signals | number;
@@ -118,16 +126,19 @@ export interface WatchOptions {
   readonly interval?: number;
   readonly binaryInterval?: number;
   readonly depth?: number;
-  readonly awaitWriteFinish?: boolean | {
-    readonly stabilityThreshold?: number;
-    readonly pollInterval?: number;
-  };
+  readonly awaitWriteFinish?:
+    | boolean
+    | {
+        readonly stabilityThreshold?: number;
+        readonly pollInterval?: number;
+      };
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- public type: the fs.Stats of the path, when known
   readonly ignored?: string | readonly string[] | RegExp | ((path: string, stats?: any) => boolean);
   readonly atomic?: boolean;
 }
 
-export type WatchEventType = 'add' | 'change' | 'unlink' | 'addDir' | 'unlinkDir' | 'ready' | 'error';
+export type WatchEventType =
+  'add' | 'change' | 'unlink' | 'addDir' | 'unlinkDir' | 'ready' | 'error';
 
 export interface WatchEvent {
   readonly type: WatchEventType;
@@ -231,7 +242,11 @@ export interface ShellCore {
   touch(path: string, options?: TouchOptions): Promise<void>;
   exec(command: string, options?: ExecOptions): Promise<CommandResult>;
   spawn(command: string, args?: readonly string[], options?: SpawnOptions): Promise<CommandResult>;
-  grep(pattern: string | RegExp, files: string | readonly string[], options?: GrepOptions): Promise<string[]>;
+  grep(
+    pattern: string | RegExp,
+    files: string | readonly string[],
+    options?: GrepOptions
+  ): Promise<string[]>;
   watch(paths: string | readonly string[], options?: WatchOptions): FileWatcher;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- public type: the transaction handle (Transaction)
   transaction<T>(fn: (tx: any) => Promise<T>, options?: TransactionOptions): Promise<T>;

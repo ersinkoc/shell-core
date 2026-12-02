@@ -11,11 +11,14 @@ const { createShell, ShellError, Transaction } = require('@oxog/shell-core');
     const shell = createShell({ silent: true, retries: 0 });
     writeFileSync(join(dir, 'f.txt'), 'original');
     await assert.rejects(
-      shell.transaction(async (tx) => {
-        assert.ok(tx instanceof Transaction);
-        await tx.writeFile(join(dir, 'f.txt'), 'changed');
-        throw new Error('boom');
-      }, { backupDir: join(dir, '.backups') }),
+      shell.transaction(
+        async (tx) => {
+          assert.ok(tx instanceof Transaction);
+          await tx.writeFile(join(dir, 'f.txt'), 'changed');
+          throw new Error('boom');
+        },
+        { backupDir: join(dir, '.backups') }
+      ),
       /boom/
     );
     assert.equal(readFileSync(join(dir, 'f.txt'), 'utf8'), 'original');

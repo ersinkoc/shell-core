@@ -53,35 +53,33 @@ export class TextOperations {
   ): Promise<string[]> {
     const fileList = (Array.isArray(files) ? files : [files]) as readonly string[];
     const results: string[] = [];
-    
-    const regex = typeof pattern === 'string' 
-      ? new RegExp(
-          pattern, 
-          `${options.ignoreCase ? 'i' : ''}${options.multiline ? 'ms' : 'm'}`
-        )
-      : statelessRegex(pattern, options.ignoreCase ? 'i' : '');
+
+    const regex =
+      typeof pattern === 'string'
+        ? new RegExp(pattern, `${options.ignoreCase ? 'i' : ''}${options.multiline ? 'ms' : 'm'}`)
+        : statelessRegex(pattern, options.ignoreCase ? 'i' : '');
 
     for (const file of fileList) {
       const resolvedFile = resolvePath(file);
       validatePath(resolvedFile, 'grep');
-      
-      if (!await pathExists(resolvedFile)) {
+
+      if (!(await pathExists(resolvedFile))) {
         if (!options.count) {
-          throw new ShellError(
-            `File not found: ${resolvedFile}`,
-            'ENOENT',
-            'grep',
-            resolvedFile
-          );
+          throw new ShellError(`File not found: ${resolvedFile}`, 'ENOENT', 'grep', resolvedFile);
         }
         continue;
       }
 
       // maxMatches is a total across all files, not a per-file limit.
-      const remaining = options.maxMatches && !options.count ? options.maxMatches - results.length : undefined;
-      const fileResults = await this.grepFile(resolvedFile, regex, remaining ? { ...options, maxMatches: remaining } : options);
+      const remaining =
+        options.maxMatches && !options.count ? options.maxMatches - results.length : undefined;
+      const fileResults = await this.grepFile(
+        resolvedFile,
+        regex,
+        remaining ? { ...options, maxMatches: remaining } : options
+      );
       results.push(...fileResults);
-      
+
       if (options.maxMatches && results.length >= options.maxMatches) {
         break;
       }
@@ -92,17 +90,18 @@ export class TextOperations {
 
   private async grepFile(file: string, regex: RegExp, options: GrepOptions): Promise<string[]> {
     const results: string[] = [];
-    
+
     try {
       if (options.multiline) {
         // For multiline patterns, read entire file
         const content = await readFile(file, 'utf-8');
-        const matches = content.match(new RegExp(regex.source, statelessRegex(regex).flags + 'g')) || [];
-        
+        const matches =
+          content.match(new RegExp(regex.source, statelessRegex(regex).flags + 'g')) || [];
+
         if (options.count) {
           results.push(`${file}:${matches.length}`);
         } else {
-          matches.forEach(match => {
+          matches.forEach((match) => {
             const formatted = options.lineNumber ? `${file}:${match}` : match;
             results.push(options.invert ? '' : formatted);
           });
@@ -112,41 +111,41 @@ export class TextOperations {
         const fileStream = createReadStream(file);
         const rl = createInterface({
           input: fileStream,
-          crlfDelay: Infinity
+          crlfDelay: Infinity,
         });
 
         let lineNumber = 0;
         let matchCount = 0;
-        
+
         for await (const line of rl) {
           lineNumber++;
           const isMatch = regex.test(line);
-          
+
           if (options.invert ? !isMatch : isMatch) {
             matchCount++;
-            
+
             if (!options.count) {
               let result = line;
-              
+
               if (options.lineNumber) {
                 result = `${file}:${lineNumber}:${line}`;
               }
-              
+
               // Add context lines if requested
               if (options.context || options.beforeContext || options.afterContext) {
                 // This would require more complex buffering - simplified for now
                 result = `${file}:${lineNumber}:${line}`;
               }
-              
+
               results.push(result);
             }
-            
+
             if (options.maxMatches && matchCount >= options.maxMatches) {
               break;
             }
           }
         }
-        
+
         if (options.count) {
           results.push(`${file}:${matchCount}`);
         }
@@ -166,35 +165,29 @@ export class TextOperations {
   ): Promise<string[]> {
     const fileList = (Array.isArray(files) ? files : [files]) as readonly string[];
     const results: string[] = [];
-    
-    const regex = typeof pattern === 'string' 
-      ? new RegExp(pattern, options.global ? 'g' : '')
-      : pattern;
+
+    const regex =
+      typeof pattern === 'string' ? new RegExp(pattern, options.global ? 'g' : '') : pattern;
 
     for (const file of fileList) {
       const resolvedFile = resolvePath(file);
       validatePath(resolvedFile, 'sed');
-      
-      if (!await pathExists(resolvedFile)) {
-        throw new ShellError(
-          `File not found: ${resolvedFile}`,
-          'ENOENT',
-          'sed',
-          resolvedFile
-        );
+
+      if (!(await pathExists(resolvedFile))) {
+        throw new ShellError(`File not found: ${resolvedFile}`, 'ENOENT', 'sed', resolvedFile);
       }
 
       try {
         const content = await readFile(resolvedFile, 'utf-8');
         const modifiedContent = content.replace(regex, replacement);
-        
+
         if (options.inPlace) {
           // Create backup if requested
           if (options.backup) {
             const backupFile = `${resolvedFile}${options.backup}`;
             await writeFile(backupFile, content);
           }
-          
+
           await writeFile(resolvedFile, modifiedContent);
           results.push(`Modified: ${resolvedFile}`);
         } else {
@@ -211,14 +204,9 @@ export class TextOperations {
   public async head(file: string, options: HeadTailOptions = {}): Promise<string[]> {
     const resolvedFile = resolvePath(file);
     validatePath(resolvedFile, 'head');
-    
-    if (!await pathExists(resolvedFile)) {
-      throw new ShellError(
-        `File not found: ${resolvedFile}`,
-        'ENOENT',
-        'head',
-        resolvedFile
-      );
+
+    if (!(await pathExists(resolvedFile))) {
+      throw new ShellError(`File not found: ${resolvedFile}`, 'ENOENT', 'head', resolvedFile);
     }
 
     const lines = options.lines ?? 10;
@@ -232,7 +220,7 @@ export class TextOperations {
       const fileStream = createReadStream(resolvedFile);
       const rl = createInterface({
         input: fileStream,
-        crlfDelay: Infinity
+        crlfDelay: Infinity,
       });
 
       let count = 0;
@@ -255,14 +243,9 @@ export class TextOperations {
   public async tail(file: string, options: HeadTailOptions = {}): Promise<string[]> {
     const resolvedFile = resolvePath(file);
     validatePath(resolvedFile, 'tail');
-    
-    if (!await pathExists(resolvedFile)) {
-      throw new ShellError(
-        `File not found: ${resolvedFile}`,
-        'ENOENT',
-        'tail',
-        resolvedFile
-      );
+
+    if (!(await pathExists(resolvedFile))) {
+      throw new ShellError(`File not found: ${resolvedFile}`, 'ENOENT', 'tail', resolvedFile);
     }
 
     const lines = options.lines ?? 10;
@@ -281,28 +264,20 @@ export class TextOperations {
     }
   }
 
-  public async sort(
-    input: string[] | string,
-    options: SortOptions = {}
-  ): Promise<string[]> {
+  public async sort(input: string[] | string, options: SortOptions = {}): Promise<string[]> {
     let lines: string[];
-    
+
     if (typeof input === 'string') {
       const resolvedFile = resolvePath(input);
       validatePath(resolvedFile, 'sort');
-      
-      if (!await pathExists(resolvedFile)) {
-        throw new ShellError(
-          `File not found: ${resolvedFile}`,
-          'ENOENT',
-          'sort',
-          resolvedFile
-        );
+
+      if (!(await pathExists(resolvedFile))) {
+        throw new ShellError(`File not found: ${resolvedFile}`, 'ENOENT', 'sort', resolvedFile);
       }
-      
+
       try {
         const content = await readFile(resolvedFile, 'utf-8');
-        lines = content.split('\n').filter(line => line.length > 0);
+        lines = content.split('\n').filter((line) => line.length > 0);
       } catch (error) {
         throw ShellError.fromNodeError(error as NodeJS.ErrnoException, 'sort', resolvedFile);
       }
@@ -320,7 +295,7 @@ export class TextOperations {
     }
 
     let compareFn = options.compareFn;
-    
+
     if (!compareFn) {
       if (options.numeric) {
         compareFn = (a: string, b: string): number => {
@@ -341,11 +316,11 @@ export class TextOperations {
     }
 
     lines.sort(compareFn);
-    
+
     if (options.reverse) {
       lines.reverse();
     }
-    
+
     if (options.unique) {
       lines = [...new Set(lines)];
     }
@@ -353,25 +328,17 @@ export class TextOperations {
     return lines;
   }
 
-  public async uniq(
-    input: string[] | string,
-    options: UniqOptions = {}
-  ): Promise<string[]> {
+  public async uniq(input: string[] | string, options: UniqOptions = {}): Promise<string[]> {
     let lines: string[];
-    
+
     if (typeof input === 'string') {
       const resolvedFile = resolvePath(input);
       validatePath(resolvedFile, 'uniq');
-      
-      if (!await pathExists(resolvedFile)) {
-        throw new ShellError(
-          `File not found: ${resolvedFile}`,
-          'ENOENT',
-          'uniq',
-          resolvedFile
-        );
+
+      if (!(await pathExists(resolvedFile))) {
+        throw new ShellError(`File not found: ${resolvedFile}`, 'ENOENT', 'uniq', resolvedFile);
       }
-      
+
       try {
         const content = await readFile(resolvedFile, 'utf-8');
         lines = content.split('\n');
@@ -384,30 +351,30 @@ export class TextOperations {
 
     const processLine = (line: string): string => {
       let processed = line;
-      
+
       if (options.skipFields) {
         const fields = processed.split(/\s+/);
         processed = fields.slice(options.skipFields).join(' ');
       }
-      
+
       if (options.skipChars) {
         processed = processed.substring(options.skipChars);
       }
-      
+
       if (options.ignoreCase) {
         processed = processed.toLowerCase();
       }
-      
+
       return processed;
     };
 
     const results: string[] = [];
     const counts = new Map<string, { original: string; count: number }>();
-    
+
     for (const line of lines) {
       const key = processLine(line);
       const existing = counts.get(key);
-      
+
       if (existing) {
         existing.count++;
       } else {
@@ -416,11 +383,11 @@ export class TextOperations {
     }
 
     for (const [_, { original, count }] of counts) {
-      const include = 
+      const include =
         (!options.repeated && !options.unique) ||
         (options.repeated && count > 1) ||
         (options.unique && count === 1);
-      
+
       if (include) {
         if (options.count) {
           results.push(`${count} ${original}`);
@@ -433,28 +400,27 @@ export class TextOperations {
     return results;
   }
 
-  public async wc(files: string | readonly string[]): Promise<{ lines: number; words: number; chars: number; bytes: number; file: string }[]> {
+  public async wc(
+    files: string | readonly string[]
+  ): Promise<{ lines: number; words: number; chars: number; bytes: number; file: string }[]> {
     const fileList = (Array.isArray(files) ? files : [files]) as readonly string[];
-    const results: { lines: number; words: number; chars: number; bytes: number; file: string }[] = [];
+    const results: { lines: number; words: number; chars: number; bytes: number; file: string }[] =
+      [];
 
     for (const file of fileList) {
       const resolvedFile = resolvePath(file);
       validatePath(resolvedFile, 'wc');
-      
-      if (!await pathExists(resolvedFile)) {
-        throw new ShellError(
-          `File not found: ${resolvedFile}`,
-          'ENOENT',
-          'wc',
-          resolvedFile
-        );
+
+      if (!(await pathExists(resolvedFile))) {
+        throw new ShellError(`File not found: ${resolvedFile}`, 'ENOENT', 'wc', resolvedFile);
       }
 
       try {
         const content = await readFile(resolvedFile, 'utf-8');
         const bytes = Buffer.byteLength(content, 'utf-8');
-        const lines = content.length === 0 ? 0 : content.split('\n').length - (content.endsWith('\n') ? 1 : 0);
-        const words = content.split(/\s+/).filter(word => word.length > 0).length;
+        const lines =
+          content.length === 0 ? 0 : content.split('\n').length - (content.endsWith('\n') ? 1 : 0);
+        const words = content.split(/\s+/).filter((word) => word.length > 0).length;
         const chars = content.length;
 
         results.push({
@@ -462,7 +428,7 @@ export class TextOperations {
           words,
           chars,
           bytes,
-          file: resolvedFile
+          file: resolvedFile,
         });
       } catch (error) {
         throw ShellError.fromNodeError(error as NodeJS.ErrnoException, 'wc', resolvedFile);
@@ -490,7 +456,7 @@ export class TextOperations {
       if (options.fields) {
         const fields = line.split(delimiter);
         const selectedFields: string[] = [];
-        
+
         // BUG-013 FIX: Parse field selection (e.g., "1,3-5,7") with validation
         const ranges = options.fields.split(',');
         for (const range of ranges) {
@@ -515,13 +481,13 @@ export class TextOperations {
             }
           }
         }
-        
+
         results.push(selectedFields.join(outputDelimiter));
       } else if (options.characters) {
         // Parse character selection (e.g., "1,3-5,7")
         const selectedChars: string[] = [];
         const ranges = options.characters.split(',');
-        
+
         for (const range of ranges) {
           if (range.includes('-')) {
             // BUG-013 FIX: Validate range parsing
@@ -545,7 +511,7 @@ export class TextOperations {
             }
           }
         }
-        
+
         results.push(selectedChars.join(''));
       } else {
         results.push(line);
@@ -563,7 +529,12 @@ async function readRange(file: string, position: number, length: number): Promis
     const buffer = Buffer.alloc(Math.max(0, length));
     let offset = 0;
     while (offset < buffer.length) {
-      const { bytesRead } = await handle.read(buffer, offset, buffer.length - offset, position + offset);
+      const { bytesRead } = await handle.read(
+        buffer,
+        offset,
+        buffer.length - offset,
+        position + offset
+      );
       if (bytesRead === 0) break;
       offset += bytesRead;
     }
@@ -597,6 +568,6 @@ async function tailLines(file: string, size: number, count: number): Promise<str
 
   let text = Buffer.concat(chunks).toString('utf-8');
   if (text.endsWith('\n')) text = text.slice(0, -1);
-  const lines = text.split('\n').map(line => (line.endsWith('\r') ? line.slice(0, -1) : line));
+  const lines = text.split('\n').map((line) => (line.endsWith('\r') ? line.slice(0, -1) : line));
   return lines.slice(-count);
 }

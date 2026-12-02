@@ -1,4 +1,10 @@
-import type { IShellPlugin, CommandHandler, FilterHandler, TransformHandler, ShellCore } from './types.js';
+import type {
+  IShellPlugin,
+  CommandHandler,
+  FilterHandler,
+  TransformHandler,
+  ShellCore,
+} from './types.js';
 import { ShellError } from './errors.js';
 
 /** What the manager reads from its shell: whether warnings are silenced. */
@@ -17,19 +23,11 @@ export class PluginManager {
 
   public use(plugin: IShellPlugin): void {
     if (!plugin.name || !plugin.version) {
-      throw new ShellError(
-        'Plugin must have name and version properties',
-        'PLUGIN_ERROR',
-        'use'
-      );
+      throw new ShellError('Plugin must have name and version properties', 'PLUGIN_ERROR', 'use');
     }
 
     if (this.plugins.has(plugin.name)) {
-      throw new ShellError(
-        `Plugin '${plugin.name}' is already installed`,
-        'PLUGIN_ERROR',
-        'use'
-      );
+      throw new ShellError(`Plugin '${plugin.name}' is already installed`, 'PLUGIN_ERROR', 'use');
     }
 
     try {
@@ -38,46 +36,52 @@ export class PluginManager {
       if (typeof plugin.install === 'function') {
         plugin.install(this.shellInstance as ShellCore);
       }
-      
+
       // Register commands
       if (plugin.commands) {
         for (const [name, handler] of Object.entries(plugin.commands)) {
           if (this.commands.has(name)) {
             const shell = this.shellInstance as ConfigSource;
             if (!shell?.getConfig?.()?.silent) {
-              console.warn(`Warning: Command '${name}' is already registered and will be overridden`);
+              console.warn(
+                `Warning: Command '${name}' is already registered and will be overridden`
+              );
             }
           }
           this.commands.set(name, handler);
         }
       }
-      
+
       // Register filters
       if (plugin.filters) {
         for (const [name, handler] of Object.entries(plugin.filters)) {
           if (this.filters.has(name)) {
             const shell = this.shellInstance as ConfigSource;
             if (!shell?.getConfig?.()?.silent) {
-              console.warn(`Warning: Filter '${name}' is already registered and will be overridden`);
+              console.warn(
+                `Warning: Filter '${name}' is already registered and will be overridden`
+              );
             }
           }
           this.filters.set(name, handler);
         }
       }
-      
+
       // Register transformers
       if (plugin.transformers) {
         for (const [name, handler] of Object.entries(plugin.transformers)) {
           if (this.transformers.has(name)) {
             const shell = this.shellInstance as ConfigSource;
             if (!shell?.getConfig?.()?.silent) {
-              console.warn(`Warning: Transformer '${name}' is already registered and will be overridden`);
+              console.warn(
+                `Warning: Transformer '${name}' is already registered and will be overridden`
+              );
             }
           }
           this.transformers.set(name, handler);
         }
       }
-      
+
       this.plugins.set(plugin.name, plugin);
     } catch (error) {
       throw new ShellError(
@@ -95,11 +99,7 @@ export class PluginManager {
   public unuse(pluginName: string): void {
     const plugin = this.plugins.get(pluginName);
     if (!plugin) {
-      throw new ShellError(
-        `Plugin '${pluginName}' is not installed`,
-        'PLUGIN_ERROR',
-        'unuse'
-      );
+      throw new ShellError(`Plugin '${pluginName}' is not installed`, 'PLUGIN_ERROR', 'unuse');
     }
 
     try {
@@ -109,21 +109,21 @@ export class PluginManager {
           this.commands.delete(name);
         }
       }
-      
+
       // Unregister filters
       if (plugin.filters && typeof plugin.filters === 'object') {
         for (const name of Object.keys(plugin.filters)) {
           this.filters.delete(name);
         }
       }
-      
+
       // Unregister transformers
       if (plugin.transformers && typeof plugin.transformers === 'object') {
         for (const name of Object.keys(plugin.transformers)) {
           this.transformers.delete(name);
         }
       }
-      
+
       // Uninstall plugin
       if (typeof plugin.uninstall === 'function') {
         plugin.uninstall();
@@ -145,21 +145,21 @@ export class PluginManager {
   public getPlugin(name: string): IShellPlugin | undefined {
     return this.plugins.get(name);
   }
-  
+
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- public API: the 1.x return type
   public getPluginInfo(name: string): any {
     const plugin = this.plugins.get(name);
     if (!plugin) {
       return undefined;
     }
-    
+
     return {
       name: plugin.name,
       version: plugin.version,
       description: plugin.description,
       commands: plugin.commands || {},
       filters: plugin.filters || {},
-      transformers: plugin.transformers || {}
+      transformers: plugin.transformers || {},
     };
   }
 
@@ -178,11 +178,7 @@ export class PluginManager {
   public async executeCommand(name: string, ...args: unknown[]): Promise<unknown> {
     const handler = this.commands.get(name);
     if (!handler) {
-      throw new ShellError(
-        `Command '${name}' not found`,
-        'PLUGIN_ERROR',
-        'executeCommand'
-      );
+      throw new ShellError(`Command '${name}' not found`, 'PLUGIN_ERROR', 'executeCommand');
     }
 
     try {
@@ -211,11 +207,7 @@ export class PluginManager {
   public applyFilter(name: string, input: unknown): boolean {
     const handler = this.filters.get(name);
     if (!handler) {
-      throw new ShellError(
-        `Filter '${name}' not found`,
-        'PLUGIN_ERROR',
-        'applyFilter'
-      );
+      throw new ShellError(`Filter '${name}' not found`, 'PLUGIN_ERROR', 'applyFilter');
     }
 
     try {
@@ -241,13 +233,9 @@ export class PluginManager {
   public getTransformer(name: string, ...args: any[]): (input: any) => any {
     const handler = this.transformers.get(name);
     if (!handler) {
-      throw new ShellError(
-        `Transformer '${name}' not found`,
-        'PLUGIN_ERROR',
-        'getTransformer'
-      );
+      throw new ShellError(`Transformer '${name}' not found`, 'PLUGIN_ERROR', 'getTransformer');
     }
-    
+
     // If transformer is a factory function that takes args and returns a function
     if (args.length > 0) {
       const result: unknown = handler(...(args as unknown[]));
@@ -260,12 +248,12 @@ export class PluginManager {
         'getTransformer'
       );
     }
-    
+
     // Otherwise, return the transformer directly if it's a function
     if (typeof handler === 'function') {
       return handler;
     }
-    
+
     throw new ShellError(
       `Transformer '${name}' is not a function`,
       'PLUGIN_ERROR',
@@ -276,11 +264,7 @@ export class PluginManager {
   public applyTransformer(name: string, input: unknown): unknown {
     const handler = this.transformers.get(name);
     if (!handler) {
-      throw new ShellError(
-        `Transformer '${name}' not found`,
-        'PLUGIN_ERROR',
-        'applyTransformer'
-      );
+      throw new ShellError(`Transformer '${name}' not found`, 'PLUGIN_ERROR', 'applyTransformer');
     }
 
     try {
@@ -315,7 +299,7 @@ export class PluginManager {
 export abstract class BasePlugin implements IShellPlugin {
   public abstract readonly name: string;
   public abstract readonly version: string;
-  
+
   public commands?: Record<string, CommandHandler>;
   public filters?: Record<string, FilterHandler>;
   public transformers?: Record<string, TransformHandler>;
@@ -352,8 +336,17 @@ export abstract class BasePlugin implements IShellPlugin {
  * which would otherwise allow argument injection through remote/branch names.
  */
 function gitRef(value: unknown, what: string): string {
-  if (typeof value !== 'string' || value.length === 0 || value.startsWith('-') || /[\0\r\n]/.test(value)) {
-    throw new ShellError(`Invalid git ${what}: ${String(value)}`, 'INVALID_OPERATION', `git.${what}`);
+  if (
+    typeof value !== 'string' ||
+    value.length === 0 ||
+    value.startsWith('-') ||
+    /[\0\r\n]/.test(value)
+  ) {
+    throw new ShellError(
+      `Invalid git ${what}: ${String(value)}`,
+      'INVALID_OPERATION',
+      `git.${what}`
+    );
   }
   return value;
 }
@@ -410,7 +403,10 @@ export class GitPlugin extends BasePlugin {
       return result.stdout;
     },
 
-    'git.branch': async (name?: string, options: { delete?: boolean; force?: boolean } = {}): Promise<string> => {
+    'git.branch': async (
+      name?: string,
+      options: { delete?: boolean; force?: boolean } = {}
+    ): Promise<string> => {
       if (!this.shell) throw new Error('Plugin not installed');
       const args = ['branch'];
 
@@ -433,7 +429,9 @@ export class GitPlugin extends BasePlugin {
       return result.stdout;
     },
 
-    'git.log': async (options: { oneline?: boolean; graph?: boolean; all?: boolean; limit?: number } = {}): Promise<string> => {
+    'git.log': async (
+      options: { oneline?: boolean; graph?: boolean; all?: boolean; limit?: number } = {}
+    ): Promise<string> => {
       if (!this.shell) throw new Error('Plugin not installed');
       const args = ['log'];
       if (options.oneline) args.push('--oneline');
@@ -441,7 +439,12 @@ export class GitPlugin extends BasePlugin {
       if (options.all) args.push('--all');
       if (options.limit) {
         const limit = Math.floor(Number(options.limit));
-        if (!(limit > 0)) throw new ShellError(`Invalid git log limit: ${String(options.limit)}`, 'INVALID_OPERATION', 'git.log');
+        if (!(limit > 0))
+          throw new ShellError(
+            `Invalid git log limit: ${String(options.limit)}`,
+            'INVALID_OPERATION',
+            'git.log'
+          );
         args.push(`-n${limit}`);
       }
 
@@ -449,7 +452,10 @@ export class GitPlugin extends BasePlugin {
       return result.stdout;
     },
 
-    'git.diff': async (files?: string | string[], options: { cached?: boolean; stat?: boolean } = {}): Promise<string> => {
+    'git.diff': async (
+      files?: string | string[],
+      options: { cached?: boolean; stat?: boolean } = {}
+    ): Promise<string> => {
       if (!this.shell) throw new Error('Plugin not installed');
       const args = ['diff'];
       if (options.cached) args.push('--cached');
@@ -461,7 +467,7 @@ export class GitPlugin extends BasePlugin {
 
       const result = await (this.shell as GitShell).spawn('git', args);
       return result.stdout;
-    }
+    },
   };
 
   protected override onInstall(shell: unknown): void {
@@ -477,7 +483,7 @@ export class GitPlugin extends BasePlugin {
         branch: this.commands['git.branch'],
         checkout: this.commands['git.checkout'],
         log: this.commands['git.log'],
-        diff: this.commands['git.diff']
+        diff: this.commands['git.diff'],
       };
     }
   }

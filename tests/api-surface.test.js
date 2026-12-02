@@ -9,8 +9,14 @@ import { mkdtempSync, rmSync, writeFileSync, readFileSync, existsSync } from 'no
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
-  PluginManager, BasePlugin, GitPlugin, ShellError, TextOperations, createShell,
-  createHotReloader, HotReloader
+  PluginManager,
+  BasePlugin,
+  GitPlugin,
+  ShellError,
+  TextOperations,
+  createShell,
+  createHotReloader,
+  HotReloader,
 } from '../src/index.ts';
 import { createTransactionManager } from '../src/transaction.ts';
 
@@ -33,7 +39,7 @@ function fakeShell({ silent = true } = {}) {
     spawn: async (command, args) => {
       calls.push([command, ...args]);
       return { stdout: `ran ${args.join(' ')}`, stderr: '', code: 0, success: true };
-    }
+    },
   };
 }
 
@@ -41,15 +47,27 @@ describe('PluginManager', () => {
   const plugin = (overrides = {}) => ({
     name: 'p',
     version: '1.0.0',
-    commands: { hello: (who) => `hello ${who}`, fail: () => { throw new Error('nope'); } },
-    filters: { even: (n) => n % 2 === 0, broken: () => { throw new Error('bad filter'); } },
+    commands: {
+      hello: (who) => `hello ${who}`,
+      fail: () => {
+        throw new Error('nope');
+      },
+    },
+    filters: {
+      even: (n) => n % 2 === 0,
+      broken: () => {
+        throw new Error('bad filter');
+      },
+    },
     transformers: {
       upper: (s) => s.toUpperCase(),
       factory: (suffix) => (s) => `${s}${suffix}`,
       notFactory: () => 42,
-      broken: () => { throw new Error('bad transformer'); }
+      broken: () => {
+        throw new Error('bad transformer');
+      },
     },
-    ...overrides
+    ...overrides,
   });
 
   test('registers and runs commands, filters and transformers', async () => {
@@ -70,7 +88,12 @@ describe('PluginManager', () => {
     assert.equal(pm.applyTransformer('upper', 'abc'), 'ABC');
     assert.equal(pm.getTransformer('upper')('x'), 'X');
     assert.equal(pm.getTransformer('factory', '!')('x'), 'x!');
-    assert.deepEqual([...pm.getTransformers()].sort(), ['broken', 'factory', 'notFactory', 'upper']);
+    assert.deepEqual([...pm.getTransformers()].sort(), [
+      'broken',
+      'factory',
+      'notFactory',
+      'upper',
+    ]);
 
     const info = pm.getPluginInfo('p');
     assert.equal(info.name, 'p');
@@ -87,11 +110,17 @@ describe('PluginManager', () => {
     await assert.rejects(() => pm.executeCommand('missing'), /Command 'missing' not found/);
     assert.throws(() => pm.applyFilter('broken', 1), /Filter 'broken' failed: bad filter/);
     assert.throws(() => pm.applyFilter('missing', 1), /Filter 'missing' not found/);
-    assert.throws(() => pm.applyTransformer('broken', 1), /Transformer 'broken' failed: bad transformer/);
+    assert.throws(
+      () => pm.applyTransformer('broken', 1),
+      /Transformer 'broken' failed: bad transformer/
+    );
     assert.throws(() => pm.applyTransformer('missing', 1), /Transformer 'missing' not found/);
     assert.throws(() => pm.getTransformer('missing'), /Transformer 'missing' not found/);
     assert.throws(() => pm.getTransformer('notFactory', 1), /did not return a function/);
-    assert.throws(() => pm.getTransformer('missing'), (error) => error instanceof ShellError && error.code === 'PLUGIN_ERROR');
+    assert.throws(
+      () => pm.getTransformer('missing'),
+      (error) => error instanceof ShellError && error.code === 'PLUGIN_ERROR'
+    );
   });
 
   test('rejects invalid and duplicate plugins, and unknown uninstalls', () => {
@@ -106,10 +135,23 @@ describe('PluginManager', () => {
   test('install and uninstall failures are wrapped', () => {
     const pm = new PluginManager(fakeShell());
     assert.throws(
-      () => pm.use({ name: 'bad', version: '1', install: () => { throw new Error('boom'); } }),
+      () =>
+        pm.use({
+          name: 'bad',
+          version: '1',
+          install: () => {
+            throw new Error('boom');
+          },
+        }),
       /Failed to install plugin 'bad': boom/
     );
-    pm.use({ name: 'bad2', version: '1', uninstall: () => { throw new Error('stuck'); } });
+    pm.use({
+      name: 'bad2',
+      version: '1',
+      uninstall: () => {
+        throw new Error('stuck');
+      },
+    });
     assert.throws(() => pm.unuse('bad2'), /Failed to uninstall plugin 'bad2': stuck/);
   });
 
@@ -119,8 +161,20 @@ describe('PluginManager', () => {
     console.warn = (message) => warnings.push(message);
     try {
       const loud = new PluginManager(fakeShell({ silent: false }));
-      loud.use({ name: 'a', version: '1', commands: { c: () => 1 }, filters: { f: () => true }, transformers: { t: (x) => x } });
-      loud.use({ name: 'b', version: '1', commands: { c: () => 2 }, filters: { f: () => false }, transformers: { t: (x) => x } });
+      loud.use({
+        name: 'a',
+        version: '1',
+        commands: { c: () => 1 },
+        filters: { f: () => true },
+        transformers: { t: (x) => x },
+      });
+      loud.use({
+        name: 'b',
+        version: '1',
+        commands: { c: () => 2 },
+        filters: { f: () => false },
+        transformers: { t: (x) => x },
+      });
       assert.equal(warnings.length, 3);
       assert.match(warnings[0], /Command 'c'/);
       assert.match(warnings[1], /Filter 'f'/);
@@ -153,15 +207,22 @@ describe('BasePlugin', () => {
     class Hooks extends BasePlugin {
       name = 'hooks';
       version = '1.0.0';
-      onInstall(shell) { seen.push(['install', shell]); }
-      onUninstall(shell) { seen.push(['uninstall', shell]); }
+      onInstall(shell) {
+        seen.push(['install', shell]);
+      }
+      onUninstall(shell) {
+        seen.push(['uninstall', shell]);
+      }
     }
     const shell = {};
     const plugin = new Hooks();
     plugin.install(shell);
     plugin.uninstall();
     plugin.uninstall(); // second call: nothing installed, no hook
-    assert.deepEqual(seen, [['install', shell], ['uninstall', shell]]);
+    assert.deepEqual(seen, [
+      ['install', shell],
+      ['uninstall', shell],
+    ]);
   });
 });
 
@@ -197,29 +258,32 @@ describe('GitPlugin (fake shell, no git)', () => {
     await shell.git.diff('a.txt', { cached: true, stat: true });
     await shell.git.diff(['a.txt', 'b.txt']);
 
-    assert.deepEqual(shell.calls.map((argv) => argv.join(' ')), [
-      'git status --porcelain',
-      'git add -- .',
-      'git add -- a.txt',
-      'git add -- a.txt b.txt',
-      'git commit -m msg',
-      'git commit --amend -m msg',
-      'git push origin',
-      'git push upstream main',
-      'git pull origin',
-      'git pull upstream dev',
-      'git branch',
-      'git branch feature',
-      'git branch -d feature',
-      'git branch -D feature',
-      'git checkout main',
-      'git checkout -b topic',
-      'git log',
-      'git log --oneline --graph --all -n5',
-      'git diff',
-      'git diff --cached --stat -- a.txt',
-      'git diff -- a.txt b.txt'
-    ]);
+    assert.deepEqual(
+      shell.calls.map((argv) => argv.join(' ')),
+      [
+        'git status --porcelain',
+        'git add -- .',
+        'git add -- a.txt',
+        'git add -- a.txt b.txt',
+        'git commit -m msg',
+        'git commit --amend -m msg',
+        'git push origin',
+        'git push upstream main',
+        'git pull origin',
+        'git pull upstream dev',
+        'git branch',
+        'git branch feature',
+        'git branch -d feature',
+        'git branch -D feature',
+        'git checkout main',
+        'git checkout -b topic',
+        'git log',
+        'git log --oneline --graph --all -n5',
+        'git diff',
+        'git diff --cached --stat -- a.txt',
+        'git diff -- a.txt b.txt',
+      ]
+    );
     assert.equal(await shell.git.status(), 'ran status --porcelain');
   });
 
@@ -255,7 +319,10 @@ describe('TextOperations.cut', () => {
     const input = 'a\tb\tc\td\n1\t2\t3\t4';
     assert.deepEqual(text.cut(input, { fields: '1,3' }), ['a\tc', '1\t3']);
     assert.deepEqual(text.cut(input, { fields: '2-3' }), ['b\tc', '2\t3']);
-    assert.deepEqual(text.cut('a,b,c', { fields: '1-2,9,x,a-b', delimiter: ',', outputDelimiter: ';' }), ['a;b']);
+    assert.deepEqual(
+      text.cut('a,b,c', { fields: '1-2,9,x,a-b', delimiter: ',', outputDelimiter: ';' }),
+      ['a;b']
+    );
   });
 
   test('selects characters by list and range', () => {
@@ -312,7 +379,10 @@ describe('TransactionManager', () => {
     const ok = await tx.spawn(process.execPath, ['-e', 'process.stdout.write("hi")']);
     assert.equal(ok.stdout, 'hi');
     assert.equal(await tx.readFile(join(dir, 'f.txt')), 'content');
-    await assert.rejects(() => tx.spawn(process.execPath, ['-e', 'process.exit(3)']), /exit|failed|code/i);
+    await assert.rejects(
+      () => tx.spawn(process.execPath, ['-e', 'process.exit(3)']),
+      /exit|failed|code/i
+    );
     await tx.rollback();
     assert.equal(tx.getState(), 'rolled_back');
     assert.deepEqual(tx.getRollbackErrors(), []);
@@ -370,7 +440,9 @@ describe('Shell helpers', () => {
     writeFileSync(join(dir, 'two.txt'), '');
     const shell = createShell({ silent: true, retries: 0 });
     let cleared = false;
-    shell.on('cacheCleared', () => { cleared = true; });
+    shell.on('cacheCleared', () => {
+      cleared = true;
+    });
     shell.clearCache();
     assert.ok(cleared);
     const found = await shell.find('*.log').execute([join(dir, 'one.log'), join(dir, 'two.txt')]);
@@ -397,19 +469,28 @@ describe('Pipeline options', () => {
     const text = shell.textPipeline({ dryRun: true }).grep('a');
     text.on('dryRun', (plan) => plans.push(plan));
     assert.deepEqual(await text.execute('a'), ['a']);
-    assert.deepEqual(plans.map((p) => p.steps), [['upper'], ['grep-a']]);
+    assert.deepEqual(
+      plans.map((p) => p.steps),
+      [['upper'], ['grep-a']]
+    );
   });
 
   test('verbose pipelines emit step events; failFast: false reports item errors', async () => {
     const shell = createShell({ silent: true, retries: 0 });
     const events = [];
-    const pipeline = shell.pipeline({ verbose: true, failFast: false, parallel: 1 })
-      .map((x) => { if (x === 'bad') throw new Error('bad item'); return x; }, 'check');
+    const pipeline = shell.pipeline({ verbose: true, failFast: false, parallel: 1 }).map((x) => {
+      if (x === 'bad') throw new Error('bad item');
+      return x;
+    }, 'check');
     pipeline.on('stepStart', (e) => events.push(['start', e.step]));
     pipeline.on('stepComplete', (e) => events.push(['complete', e.step, e.outputs]));
     pipeline.on('itemError', (e) => events.push(['itemError', e.input]));
     assert.deepEqual(await pipeline.execute(['ok', 'bad']), ['ok']);
-    assert.deepEqual(events, [['start', 'check'], ['itemError', 'bad'], ['complete', 'check', 1]]);
+    assert.deepEqual(events, [
+      ['start', 'check'],
+      ['itemError', 'bad'],
+      ['complete', 'check', 1],
+    ]);
   });
 
   test('file info and size/age filters', async () => {
@@ -419,12 +500,24 @@ describe('Pipeline options', () => {
     const shell = createShell({ silent: true, retries: 0 });
     const files = [join(dir, 'small.txt'), join(dir, 'big.txt'), join(dir, 'missing.txt')];
 
-    const info = await shell.filePipeline().filter((p) => existsSync(p)).getInfo().execute(files);
-    assert.deepEqual(info.map((i) => i.size), [1, 100]);
-    assert.deepEqual(await shell.filePipeline().filterBySize({ min: 10 }).execute(files), [files[1]]);
+    const info = await shell
+      .filePipeline()
+      .filter((p) => existsSync(p))
+      .getInfo()
+      .execute(files);
+    assert.deepEqual(
+      info.map((i) => i.size),
+      [1, 100]
+    );
+    assert.deepEqual(await shell.filePipeline().filterBySize({ min: 10 }).execute(files), [
+      files[1],
+    ]);
     assert.deepEqual(await shell.filePipeline().filterBySize(0, 10).execute(files), [files[0]]);
     const future = new Date(Date.now() + 60_000);
-    assert.deepEqual(await shell.filePipeline().filterByAge(future).execute(files), files.slice(0, 2));
+    assert.deepEqual(
+      await shell.filePipeline().filterByAge(future).execute(files),
+      files.slice(0, 2)
+    );
     assert.deepEqual(await shell.filePipeline().filterByAge(undefined, future).execute(files), []);
   });
 });

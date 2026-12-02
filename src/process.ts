@@ -1,4 +1,11 @@
-import { exec as nodeExec, execFile as nodeExecFile, spawn as nodeSpawn, type ChildProcess, type ExecOptions as NodeExecOptions, type SpawnOptions as NodeSpawnOptions } from 'child_process';
+import {
+  exec as nodeExec,
+  execFile as nodeExecFile,
+  spawn as nodeSpawn,
+  type ChildProcess,
+  type ExecOptions as NodeExecOptions,
+  type SpawnOptions as NodeSpawnOptions,
+} from 'child_process';
 import { constants as osConstants } from 'os';
 import { existsSync } from 'fs';
 import { access, constants as fsConstants, readdir, readFile, stat } from 'fs/promises';
@@ -34,8 +41,9 @@ async function processTable(): Promise<[number, number][]> {
     return table;
   }
   const { stdout } = await promisify(nodeExecFile)('ps', ['-A', '-o', 'pid=,ppid=']);
-  return stdout.split('\n')
-    .map(line => line.trim().split(/\s+/).map(Number) as [number, number])
+  return stdout
+    .split('\n')
+    .map((line) => line.trim().split(/\s+/).map(Number) as [number, number])
     .filter(([pid, ppid]) => Number.isInteger(pid) && Number.isInteger(ppid));
 }
 
@@ -78,7 +86,10 @@ async function killProcessTree(
     // process it started. Fall back to child.kill() if taskkill is unavailable.
     if (child.pid !== undefined && child.exitCode === null && child.signalCode === null) {
       const killed = await new Promise<boolean>((resolve) => {
-        const taskkill = nodeSpawn('taskkill', ['/T', '/F', '/PID', String(child.pid)], { stdio: 'ignore', windowsHide: true });
+        const taskkill = nodeSpawn('taskkill', ['/T', '/F', '/PID', String(child.pid)], {
+          stdio: 'ignore',
+          windowsHide: true,
+        });
         taskkill.once('error', () => resolve(false));
         taskkill.once('close', (code: number | null) => resolve(code === 0));
       });
@@ -113,7 +124,7 @@ function missingCwdError(cwd: string, operation: string): ShellError | undefined
 function abortError(signal: AbortSignal, operation: string): ShellError {
   const error = Object.assign(new Error('The operation was aborted', { cause: signal.reason }), {
     name: 'AbortError',
-    code: 'ABORT_ERR'
+    code: 'ABORT_ERR',
   });
   return ShellError.fromNodeError(error, operation);
 }
@@ -121,7 +132,7 @@ function abortError(signal: AbortSignal, operation: string): ShellError {
 /** The error an output larger than `maxBuffer` rejects with (as for exec()). */
 function maxBufferError(stream: 'stdout' | 'stderr', operation: string): ShellError {
   const error = Object.assign(new RangeError(`${stream} maxBuffer length exceeded`), {
-    code: 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER'
+    code: 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER',
   });
   return ShellError.fromNodeError(error, operation);
 }
@@ -140,7 +151,10 @@ const CMD_METACHARS = /([()\][%!^"`<>&|;, *?])/g;
  * @internal exported for tests
  */
 export function quoteCmdArgument(arg: string, batchFile = false): string {
-  const quoted = `"${arg.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\*)$/, '$1$1')}"`.replace(CMD_METACHARS, '^$1');
+  const quoted = `"${arg.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\*)$/, '$1$1')}"`.replace(
+    CMD_METACHARS,
+    '^$1'
+  );
   return batchFile ? quoted.replace(CMD_METACHARS, '^$1') : quoted;
 }
 
@@ -178,11 +192,7 @@ export interface ParallelOptions {
 export class ProcessOperations {
   public async exec(command: string, options: ExecOptions = {}): Promise<CommandResult> {
     if (!command || typeof command !== 'string') {
-      throw new ShellError(
-        'Command must be a non-empty string',
-        'INVALID_OPERATION',
-        'exec'
-      );
+      throw new ShellError('Command must be a non-empty string', 'INVALID_OPERATION', 'exec');
     }
 
     if (options.retry) {
@@ -195,7 +205,7 @@ export class ProcessOperations {
         }
         return result;
       };
-      
+
       return await withRetry(operation, options.retry, 'exec');
     } else {
       // Without retry, just return the result (success or failure)
@@ -204,7 +214,11 @@ export class ProcessOperations {
     }
   }
 
-  private execImpl(command: string, options: ExecOptions, startTime: number): Promise<CommandResult> {
+  private execImpl(
+    command: string,
+    options: ExecOptions,
+    startTime: number
+  ): Promise<CommandResult> {
     const timeout = options.timeout ?? 30000;
     const execOptions = {
       cwd: options.cwd ? resolvePath(options.cwd) : process.cwd(),
@@ -215,14 +229,16 @@ export class ProcessOperations {
       encoding: options.encoding ?? 'utf8',
       shell: options.shell ?? true,
       // Cancellation is handled below so that the whole process tree is killed.
-      windowsHide: isWindows() ? true : undefined
+      windowsHide: isWindows() ? true : undefined,
     };
     const signal = options.signal;
 
     return new Promise<CommandResult>((resolve, reject) => {
       if (!(Number.isInteger(timeout) && timeout >= 0)) {
         throw Object.assign(
-          new RangeError(`The value of "timeout" is out of range. It must be an unsigned integer. Received ${String(timeout)}`),
+          new RangeError(
+            `The value of "timeout" is out of range. It must be an unsigned integer. Received ${String(timeout)}`
+          ),
           { code: 'ERR_OUT_OF_RANGE' }
         );
       }
@@ -249,67 +265,85 @@ export class ProcessOperations {
         });
       };
 
-      const child = nodeExec(command, execOptions as NodeExecOptions, (error, rawStdout, rawStderr) => {
-        if (timeoutHandle) clearTimeout(timeoutHandle);
-        signal?.removeEventListener('abort', onAbort);
-        if (aborted) return; // rejected by onAbort
-        const duration = Date.now() - startTime;
-        const stdout = (rawStdout || '').toString();
-        const stderr = (rawStderr || '').toString();
+      const child = nodeExec(
+        command,
+        execOptions as NodeExecOptions,
+        (error, rawStdout, rawStderr) => {
+          if (timeoutHandle) clearTimeout(timeoutHandle);
+          signal?.removeEventListener('abort', onAbort);
+          if (aborted) return; // rejected by onAbort
+          const duration = Date.now() - startTime;
+          const stdout = (rawStdout || '').toString();
+          const stderr = (rawStderr || '').toString();
 
-        if (!options.silent) {
-          if (stdout) process.stdout.write(stdout);
-          if (stderr) process.stderr.write(stderr);
-        }
-
-        if (!error) {
-          resolve({ stdout, stderr, code: 0, signal: null, success: true, duration });
-          return;
-        }
-
-        // child_process reports the exit status as a number in `code`, spawn/OS
-        // failures as a string (ENOENT, ERR_CHILD_PROCESS_STDIO_MAXBUFFER, ...),
-        // and termination by a signal as `code: null` with `signal` set.
-        const nodeError = error as unknown as Omit<NodeJS.ErrnoException, 'code'> & { code?: number | string | null; signal?: NodeJS.Signals | null; killed?: boolean };
-        const asErrno = error as unknown as NodeJS.ErrnoException;
-
-        if (typeof nodeError.code === 'number') {
-          resolve({ stdout, stderr, code: nodeError.code, signal: null, success: false, duration });
-          return;
-        }
-
-        if (typeof nodeError.code === 'string') {
-          if (nodeError.code === 'ENOENT') {
-            reject(missingCwdError(execOptions.cwd, 'exec') ?? new ShellError(
-              `Command not found: ${command}`,
-              'ENOENT',
-              'exec',
-              undefined,
-              undefined,
-              undefined,
-              { command, stdout, stderr, duration }
-            ));
-          } else {
-            reject(ShellError.fromNodeError(asErrno, 'exec'));
+          if (!options.silent) {
+            if (stdout) process.stdout.write(stdout);
+            if (stderr) process.stderr.write(stderr);
           }
-          return;
-        }
 
-        if (nodeError.signal) {
-          resolve({
-            stdout,
-            stderr,
-            code: signalExitCode(nodeError.signal),
-            signal: nodeError.signal,
-            success: false,
-            duration,
-            timedOut
-          });
-          return;
-        }
+          if (!error) {
+            resolve({ stdout, stderr, code: 0, signal: null, success: true, duration });
+            return;
+          }
 
-        reject(ShellError.fromNodeError(asErrno, 'exec'));
-      });
+          // child_process reports the exit status as a number in `code`, spawn/OS
+          // failures as a string (ENOENT, ERR_CHILD_PROCESS_STDIO_MAXBUFFER, ...),
+          // and termination by a signal as `code: null` with `signal` set.
+          const nodeError = error as unknown as Omit<NodeJS.ErrnoException, 'code'> & {
+            code?: number | string | null;
+            signal?: NodeJS.Signals | null;
+            killed?: boolean;
+          };
+          const asErrno = error as unknown as NodeJS.ErrnoException;
+
+          if (typeof nodeError.code === 'number') {
+            resolve({
+              stdout,
+              stderr,
+              code: nodeError.code,
+              signal: null,
+              success: false,
+              duration,
+            });
+            return;
+          }
+
+          if (typeof nodeError.code === 'string') {
+            if (nodeError.code === 'ENOENT') {
+              reject(
+                missingCwdError(execOptions.cwd, 'exec') ??
+                  new ShellError(
+                    `Command not found: ${command}`,
+                    'ENOENT',
+                    'exec',
+                    undefined,
+                    undefined,
+                    undefined,
+                    { command, stdout, stderr, duration }
+                  )
+              );
+            } else {
+              reject(ShellError.fromNodeError(asErrno, 'exec'));
+            }
+            return;
+          }
+
+          if (nodeError.signal) {
+            resolve({
+              stdout,
+              stderr,
+              code: signalExitCode(nodeError.signal),
+              signal: nodeError.signal,
+              success: false,
+              duration,
+              timedOut,
+            });
+            return;
+          }
+
+          reject(ShellError.fromNodeError(asErrno, 'exec'));
+        }
+      );
 
       if (timeout > 0) {
         timeoutHandle = setTimeout(() => {
@@ -326,20 +360,16 @@ export class ProcessOperations {
   }
 
   public async spawn(
-    command: string, 
-    args: readonly string[] = [], 
+    command: string,
+    args: readonly string[] = [],
     options: SpawnOptions = {}
   ): Promise<CommandResult> {
     if (!command || typeof command !== 'string') {
-      throw new ShellError(
-        'Command must be a non-empty string',
-        'INVALID_OPERATION',
-        'spawn'
-      );
+      throw new ShellError('Command must be a non-empty string', 'INVALID_OPERATION', 'spawn');
     }
 
     const startTime = Date.now();
-    
+
     const operation = async (): Promise<CommandResult> => {
       return await this.spawnImpl(command, args, options, startTime);
     };
@@ -361,10 +391,10 @@ export class ProcessOperations {
       const spawnOptions = {
         cwd: options.cwd ? resolvePath(options.cwd) : process.cwd(),
         env: { ...process.env, ...options.env },
-        stdio: options.stdio ?? 'pipe' as const,
+        stdio: options.stdio ?? ('pipe' as const),
         shell: options.shell ?? false,
         detached: options.detached ?? false,
-        windowsHide: options.windowsHide ?? (isWindows() ? true : undefined)
+        windowsHide: options.windowsHide ?? (isWindows() ? true : undefined),
         // `signal` is handled below so that the whole process tree is killed.
       };
       const signal = options.signal;
@@ -381,16 +411,24 @@ export class ProcessOperations {
 
       if (spawnOptions.shell) {
         const windows = isWindows();
-        if (windows && args.some(arg => /[\r\n]/.test(arg))) {
+        if (windows && args.some((arg) => /[\r\n]/.test(arg))) {
           // cmd.exe ends the command at a line break: the rest would be lost or run.
-          reject(new ShellError('Arguments containing line breaks cannot be passed through cmd.exe', 'EINVAL', 'spawn'));
+          reject(
+            new ShellError(
+              'Arguments containing line breaks cannot be passed through cmd.exe',
+              'EINVAL',
+              'spawn'
+            )
+          );
           return;
         }
-        const batchFile = windows && isWindowsBatchFile(command, spawnOptions.env, spawnOptions.cwd);
-        const escapeArg = (arg: string): string => windows
-          ? quoteCmdArgument(arg, batchFile)
-          // POSIX shells: single quotes, with each single quote written as '\''
-          : `'${arg.replace(/'/g, "'\\''")}'`;
+        const batchFile =
+          windows && isWindowsBatchFile(command, spawnOptions.env, spawnOptions.cwd);
+        const escapeArg = (arg: string): string =>
+          windows
+            ? quoteCmdArgument(arg, batchFile)
+            : // POSIX shells: single quotes, with each single quote written as '\''
+              `'${arg.replace(/'/g, "'\\''")}'`;
 
         actualCommand = args.length > 0 ? `${command} ${args.map(escapeArg).join(' ')}` : command;
         actualArgs = [];
@@ -427,7 +465,8 @@ export class ProcessOperations {
       }
       signal?.addEventListener('abort', onAbort, { once: true });
       const encoding = options.encoding ?? 'utf8';
-      const overflowed = (bytes: number): boolean => options.maxBuffer !== undefined && bytes > options.maxBuffer;
+      const overflowed = (bytes: number): boolean =>
+        options.maxBuffer !== undefined && bytes > options.maxBuffer;
 
       // Set up timeout: send killSignal (default SIGTERM), then SIGKILL after a grace
       // period if the process is still running (it may ignore SIGTERM).
@@ -439,7 +478,7 @@ export class ProcessOperations {
             // Escalate for the child and the descendants signalled above (they may
             // have been re-parented once the child exited).
             void terminated
-              .then(signalled => killProcessTree(child, 'SIGKILL', signalled))
+              .then((signalled) => killProcessTree(child, 'SIGKILL', signalled))
               .finally(() => {
                 // Stop waiting for output held open by processes that survived.
                 child.stdout?.destroy();
@@ -505,7 +544,8 @@ export class ProcessOperations {
         settled = true;
 
         const duration = Date.now() - startTime;
-        const exitCode = typeof code === 'number' ? code : exitSignal ? signalExitCode(exitSignal) : 1;
+        const exitCode =
+          typeof code === 'number' ? code : exitSignal ? signalExitCode(exitSignal) : 1;
         const result: CommandResult = {
           stdout,
           stderr,
@@ -513,7 +553,7 @@ export class ProcessOperations {
           signal: exitSignal || null,
           success: code === 0,
           duration,
-          ...(timedOut ? { timedOut: true } : {})
+          ...(timedOut ? { timedOut: true } : {}),
         };
 
         resolve(result);
@@ -526,17 +566,20 @@ export class ProcessOperations {
         settled = true;
 
         const nodeError = error as NodeJS.ErrnoException;
-        
+
         if (nodeError.code === 'ENOENT') {
-          reject(missingCwdError(spawnOptions.cwd, 'spawn') ?? new ShellError(
-            `Command not found: ${actualCommand}`,
-            'ENOENT',
-            'spawn',
-            undefined,
-            undefined,
-            undefined,
-            { command: actualCommand, args: actualArgs }
-          ));
+          reject(
+            missingCwdError(spawnOptions.cwd, 'spawn') ??
+              new ShellError(
+                `Command not found: ${actualCommand}`,
+                'ENOENT',
+                'spawn',
+                undefined,
+                undefined,
+                undefined,
+                { command: actualCommand, args: actualArgs }
+              )
+          );
         } else {
           reject(ShellError.fromNodeError(nodeError, 'spawn'));
         }
@@ -560,7 +603,7 @@ export class ProcessOperations {
     const hasExtension = windows && extname(command) !== '';
 
     const candidatesFor = (base: string): string[] =>
-      hasExtension ? [base] : extensions.map(ext => base + ext);
+      hasExtension ? [base] : extensions.map((ext) => base + ext);
 
     const isExecutableFile = async (file: string): Promise<boolean> => {
       try {
@@ -601,7 +644,9 @@ export class ProcessOperations {
    * returned promise and no further commands are started.
    */
   public async parallel(
-    commands: readonly string[] | readonly { command: string; args?: readonly string[]; options?: SpawnOptions }[],
+    commands:
+      | readonly string[]
+      | readonly { command: string; args?: readonly string[]; options?: SpawnOptions }[],
     options: ParallelOptions = {}
   ): Promise<CommandResult[]> {
     const concurrency = Math.max(1, Math.floor(options.concurrency ?? 4) || 1);
@@ -622,9 +667,10 @@ export class ProcessOperations {
         const cmd = commands[currentIndex]!;
 
         try {
-          const result = typeof cmd === 'string'
-            ? await this.exec(cmd, defaults)
-            : await this.spawn(cmd.command, cmd.args, { ...defaults, ...cmd.options });
+          const result =
+            typeof cmd === 'string'
+              ? await this.exec(cmd, defaults)
+              : await this.spawn(cmd.command, cmd.args, { ...defaults, ...cmd.options });
 
           results[currentIndex] = result;
 

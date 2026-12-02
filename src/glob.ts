@@ -59,14 +59,18 @@ export function expandBraces(pattern: string): string[] {
       }
     }
     if (results.length + queue.length > MAX_BRACE_EXPANSIONS) {
-      throw new RangeError(`Brace expansion of "${pattern}" exceeds ${MAX_BRACE_EXPANSIONS} alternatives`);
+      throw new RangeError(
+        `Brace expansion of "${pattern}" exceeds ${MAX_BRACE_EXPANSIONS} alternatives`
+      );
     }
   }
 
   return results;
 }
 
-function findBraceGroup(pattern: string): { start: number; end: number; options: string[] } | undefined {
+function findBraceGroup(
+  pattern: string
+): { start: number; end: number; options: string[] } | undefined {
   for (let start = 0; start < pattern.length; start++) {
     if (pattern[start] !== '{') continue;
     let depth = 0;
@@ -130,13 +134,20 @@ function splitPattern(pattern: string): string[] {
   // A trailing slash does not add an empty segment that must match.
   if (segments.length > 1 && segments[segments.length - 1] === '') segments.pop();
   // Collapse runs of `**`; they are equivalent to a single `**`.
-  return segments
-    .filter((segment, i) => !(segment === '**' && segments[i - 1] === '**'))
-    // A `**` that is not a whole segment behaves like `*`.
-    .map(segment => (segment !== '**' && segment.includes('**') ? segment.replace(/\*{2,}/g, '*') : segment));
+  return (
+    segments
+      .filter((segment, i) => !(segment === '**' && segments[i - 1] === '**'))
+      // A `**` that is not a whole segment behaves like `*`.
+      .map((segment) =>
+        segment !== '**' && segment.includes('**') ? segment.replace(/\*{2,}/g, '*') : segment
+      )
+  );
 }
 
-function matchSegments(patternSegments: readonly string[], pathSegments: readonly string[]): boolean {
+function matchSegments(
+  patternSegments: readonly string[],
+  pathSegments: readonly string[]
+): boolean {
   const memo = new Map<number, boolean>();
   const width = pathSegments.length + 1;
 
@@ -152,7 +163,10 @@ function matchSegments(patternSegments: readonly string[], pathSegments: readonl
       // Zero segments, or consume one and stay on `**`.
       result = visit(pi + 1, si) || (si < pathSegments.length && visit(pi, si + 1));
     } else {
-      result = si < pathSegments.length && matchSegment(patternSegments[pi]!, pathSegments[si]!) && visit(pi + 1, si + 1);
+      result =
+        si < pathSegments.length &&
+        matchSegment(patternSegments[pi]!, pathSegments[si]!) &&
+        visit(pi + 1, si + 1);
     }
 
     memo.set(key, result);
@@ -170,8 +184,8 @@ export function compileGlob(
   const list = (Array.isArray(patterns) ? patterns : [patterns]) as readonly string[];
   const fold = (value: string): string => (options.nocase ? value.toLowerCase() : value);
   const compiled = list
-    .flatMap(pattern => expandBraces(pattern))
-    .map(pattern => splitPattern(fold(pattern)));
+    .flatMap((pattern) => expandBraces(pattern))
+    .map((pattern) => splitPattern(fold(pattern)));
 
   if (compiled.length === 0) {
     return () => false;
@@ -182,7 +196,7 @@ export function compileGlob(
     while (normalized.startsWith('./')) normalized = normalized.slice(2);
     if (normalized.length > 1 && normalized.endsWith('/')) normalized = normalized.slice(0, -1);
     const segments = normalized.split('/');
-    return compiled.some(patternSegments => matchSegments(patternSegments, segments));
+    return compiled.some((patternSegments) => matchSegments(patternSegments, segments));
   };
 }
 
@@ -199,26 +213,37 @@ function hasMagic(segment: string): boolean {
  *   segment itself starts with `.`.
  * - Results use `/` separators and are sorted.
  */
-export async function glob(patterns: string | readonly string[], options: GlobOptions = {}): Promise<string[]> {
+export async function glob(
+  patterns: string | readonly string[],
+  options: GlobOptions = {}
+): Promise<string[]> {
   const cwd = resolve(options.cwd ?? process.cwd());
   const onlyFiles = options.onlyFiles ?? true;
   const list = (Array.isArray(patterns) ? patterns : [patterns]) as readonly string[];
-  const ignore = options.ignore ? compileGlob(options.ignore, { nocase: options.nocase }) : undefined;
+  const ignore = options.ignore
+    ? compileGlob(options.ignore, { nocase: options.nocase })
+    : undefined;
   const results = new Set<string>();
 
-  for (const expanded of list.flatMap(pattern => expandBraces(pattern))) {
+  for (const expanded of list.flatMap((pattern) => expandBraces(pattern))) {
     const absolutePattern = isAbsolute(expanded);
     const segments = splitPattern(absolutePattern ? expanded : toSlashes(expanded));
     const matcher = compileGlob(expanded, { nocase: options.nocase });
-    const allowDot = options.dot === true || segments.some(segment => segment.startsWith('.') && segment !== '.' && segment !== '..');
+    const allowDot =
+      options.dot === true ||
+      segments.some((segment) => segment.startsWith('.') && segment !== '.' && segment !== '..');
 
     // Walk from the longest literal prefix of the pattern.
     let prefixLength = 0;
-    while (prefixLength < segments.length - 1 && !hasMagic(segments[prefixLength]!) && segments[prefixLength] !== '**') {
+    while (
+      prefixLength < segments.length - 1 &&
+      !hasMagic(segments[prefixLength]!) &&
+      segments[prefixLength] !== '**'
+    ) {
       prefixLength++;
     }
     const prefix = segments.slice(0, prefixLength).join('/');
-    const base = absolutePattern ? (prefix || '/') : join(cwd, prefix);
+    const base = absolutePattern ? prefix || '/' : join(cwd, prefix);
     const maxDepth = segments.includes('**') ? Infinity : segments.length - prefixLength;
 
     const report = (absolutePath: string, isDirectory: boolean): void => {
@@ -231,7 +256,7 @@ export async function glob(patterns: string | readonly string[], options: GlobOp
     };
 
     // Pattern without wildcards: just check existence.
-    if (!segments.some(segment => hasMagic(segment) || segment === '**')) {
+    if (!segments.some((segment) => hasMagic(segment) || segment === '**')) {
       const target = absolutePattern ? expanded : join(cwd, expanded);
       try {
         const info = await stat(target);
@@ -242,7 +267,11 @@ export async function glob(patterns: string | readonly string[], options: GlobOp
       continue;
     }
 
-    const walk = async (dir: string, depth: number, ancestors: ReadonlySet<string>): Promise<void> => {
+    const walk = async (
+      dir: string,
+      depth: number,
+      ancestors: ReadonlySet<string>
+    ): Promise<void> => {
       if (depth >= maxDepth) return;
       let entries;
       try {

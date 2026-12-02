@@ -7,15 +7,15 @@ import { EventEmitter } from 'events';
 import { createHash } from 'crypto';
 import { lstat, stat, readFile, writeFile } from 'fs/promises';
 import { dirname, basename, resolve } from 'path';
-import type { 
-  CopyOptions, 
-  MoveOptions, 
-  RemoveOptions, 
-  MkdirOptions, 
+import type {
+  CopyOptions,
+  MoveOptions,
+  RemoveOptions,
+  MkdirOptions,
   TouchOptions,
   CommandResult,
   ExecOptions,
-  SpawnOptions
+  SpawnOptions,
 } from './types.js';
 import { ShellError } from './errors.js';
 import { pathExists, getFileInfo } from './utils.js';
@@ -31,7 +31,11 @@ interface TransactionShellOps {
   mkdir(path: string, options: Internal<MkdirOptions>): Promise<void>;
   touch(path: string, options: Internal<TouchOptions>): Promise<void>;
   exec(command: string, options: Internal<ExecOptions>): Promise<CommandResult>;
-  spawn(command: string, args: readonly string[] | undefined, options: Internal<SpawnOptions>): Promise<CommandResult>;
+  spawn(
+    command: string,
+    args: readonly string[] | undefined,
+    options: Internal<SpawnOptions>
+  ): Promise<CommandResult>;
 }
 
 /** True if `path` exists (a dangling symlink counts as existing). */
@@ -47,16 +51,8 @@ async function lexists(path: string): Promise<boolean> {
 /**
  * Transaction operation types
  */
-export type TransactionOperation = 
-  | 'copy'
-  | 'move' 
-  | 'remove'
-  | 'mkdir'
-  | 'touch'
-  | 'exec'
-  | 'spawn'
-  | 'write'
-  | 'backup';
+export type TransactionOperation =
+  'copy' | 'move' | 'remove' | 'mkdir' | 'touch' | 'exec' | 'spawn' | 'write' | 'backup';
 
 /**
  * Transaction step representing a single operation
@@ -94,7 +90,8 @@ export interface RollbackStep {
 /**
  * Transaction state
  */
-export type TransactionState = 'pending' | 'running' | 'committed' | 'rolled_back' | 'failed' | 'timedout';
+export type TransactionState =
+  'pending' | 'running' | 'committed' | 'rolled_back' | 'failed' | 'timedout';
 
 /**
  * Transaction options
@@ -158,7 +155,7 @@ export class Transaction extends EventEmitter implements TransactionalShell {
   private endTime?: Date;
   private backupCounter = 0;
   private timeoutHandle?: NodeJS.Timeout;
-  
+
   constructor(
     private shell: unknown, // The main shell instance
     private options: TransactionOptions = {}
@@ -166,16 +163,16 @@ export class Transaction extends EventEmitter implements TransactionalShell {
     super();
     this.id = `tx_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
     this.startTime = new Date();
-    
+
     this.options = {
       autoCommit: false,
       backupDir: '.shell-transaction-backups',
       maxRetries: 3,
       timeout: 30000,
       dryRun: false,
-      ...options
+      ...options,
     };
-    
+
     if (this.options.timeout) {
       this.timeoutHandle = setTimeout(() => {
         if (this.state === 'running' || this.state === 'pending') {
@@ -186,7 +183,7 @@ export class Transaction extends EventEmitter implements TransactionalShell {
       this.timeoutHandle.unref();
     }
   }
-  
+
   private async handleTimeout(): Promise<void> {
     this.emit('timeout', this.id);
     this.state = 'timedout';
@@ -203,11 +200,11 @@ export class Transaction extends EventEmitter implements TransactionalShell {
       this.timeoutHandle = undefined;
     }
   }
-  
+
   private generateStepId(): string {
     return `step_${this.steps.length + 1}_${Date.now()}`;
   }
-  
+
   /**
    * Copy `filePath` (file, directory tree or symlink) into the transaction's backup
    * directory. Returns undefined when the path does not exist. Failures throw: an
@@ -218,25 +215,30 @@ export class Transaction extends EventEmitter implements TransactionalShell {
   }
 
   private async createBackup(filePath: string): Promise<string | undefined> {
-    if (!await lexists(filePath)) {
+    if (!(await lexists(filePath))) {
       return undefined;
     }
 
     const backupDir = this.options.backupDir;
     const backupName = `backup_${this.backupCounter++}_${Date.now()}_${basename(filePath)}`;
     const backupPath = resolve(backupDir!, this.id, backupName);
-    
+
     await this.ops.mkdir(dirname(backupPath), { recursive: true, __internal: true });
-    await this.ops.copy(filePath, backupPath, { recursive: true, preserve: true, followSymlinks: false, __internal: true });
-    
+    await this.ops.copy(filePath, backupPath, {
+      recursive: true,
+      preserve: true,
+      followSymlinks: false,
+      __internal: true,
+    });
+
     return backupPath;
   }
-  
+
   /** Highest ancestor of `path` (or `path` itself) that does not exist yet. */
   private async firstMissingAncestor(path: string): Promise<string | undefined> {
     let current = resolve(path);
     let missing: string | undefined;
-    while (!await lexists(current)) {
+    while (!(await lexists(current))) {
       missing = current;
       const parent = dirname(current);
       if (parent === current) break;
@@ -244,7 +246,7 @@ export class Transaction extends EventEmitter implements TransactionalShell {
     }
     return missing;
   }
-  
+
   private async calculateChecksum(filePath: string): Promise<string | undefined> {
     try {
       if (await pathExists(filePath)) {
@@ -259,14 +261,14 @@ export class Transaction extends EventEmitter implements TransactionalShell {
     }
     return undefined;
   }
-  
+
   private updateProgress(): void {
     if (this.options.onProgress) {
       const currentStep = this.steps[this.steps.length - 1];
       this.options.onProgress(currentStep!, this.steps.length, this.steps.length);
     }
   }
-  
+
   private assertActive(operation: string): void {
     if (this.state !== 'pending' && this.state !== 'running') {
       throw new ShellError(
@@ -307,7 +309,7 @@ export class Transaction extends EventEmitter implements TransactionalShell {
   }
 
   // Transactional operations
-  
+
   public async copy(source: string, dest: string, options: CopyOptions = {}): Promise<void> {
     this.assertActive('copy');
     const step: TransactionStep = {
@@ -317,7 +319,7 @@ export class Transaction extends EventEmitter implements TransactionalShell {
       dest,
       options,
       timestamp: new Date(),
-      checksum: await this.calculateChecksum(source)
+      checksum: await this.calculateChecksum(source),
     };
     if (this.recordDryRun(step)) return;
 
@@ -326,12 +328,18 @@ export class Transaction extends EventEmitter implements TransactionalShell {
       const backupPath = await this.createBackup(dest);
       await this.ops.copy(source, dest, { ...options, __internal: true });
       // Undo: delete the copy, then put the overwritten original back.
-      this.recordStep(step, { stepId: step.id, operation: 'remove', dest, backupPath, timestamp: new Date() });
+      this.recordStep(step, {
+        stepId: step.id,
+        operation: 'remove',
+        dest,
+        backupPath,
+        timestamp: new Date(),
+      });
     } catch (error) {
       this.fail(error);
     }
   }
-  
+
   public async move(source: string, dest: string, options: MoveOptions = {}): Promise<void> {
     this.assertActive('move');
     const step: TransactionStep = {
@@ -341,7 +349,7 @@ export class Transaction extends EventEmitter implements TransactionalShell {
       dest,
       options,
       timestamp: new Date(),
-      checksum: await this.calculateChecksum(source)
+      checksum: await this.calculateChecksum(source),
     };
     if (this.recordDryRun(step)) return;
 
@@ -349,12 +357,19 @@ export class Transaction extends EventEmitter implements TransactionalShell {
       const destBackup = await this.createBackup(dest);
       await this.ops.move(source, dest, { ...options, __internal: true });
       // Undo: move it back, then restore what was at the destination before.
-      this.recordStep(step, { stepId: step.id, operation: 'move', source: dest, dest: source, backupPath: destBackup, timestamp: new Date() });
+      this.recordStep(step, {
+        stepId: step.id,
+        operation: 'move',
+        source: dest,
+        dest: source,
+        backupPath: destBackup,
+        timestamp: new Date(),
+      });
     } catch (error) {
       this.fail(error);
     }
   }
-  
+
   public async remove(path: string, options: RemoveOptions = {}): Promise<void> {
     this.assertActive('remove');
     const step: TransactionStep = {
@@ -363,22 +378,32 @@ export class Transaction extends EventEmitter implements TransactionalShell {
       source: path,
       options,
       timestamp: new Date(),
-      checksum: await this.calculateChecksum(path)
+      checksum: await this.calculateChecksum(path),
     };
     if (this.recordDryRun(step)) return;
 
     try {
-      const originalStats = await pathExists(path) ? await stat(path) : undefined;
+      const originalStats = (await pathExists(path)) ? await stat(path) : undefined;
       const backupPath = await this.createBackup(path);
       await this.ops.remove(path, { ...options, __internal: true });
-      this.recordStep(step, backupPath
-        ? { stepId: step.id, operation: 'copy', source: backupPath, dest: path, originalStats, timestamp: new Date() }
-        : undefined);
+      this.recordStep(
+        step,
+        backupPath
+          ? {
+              stepId: step.id,
+              operation: 'copy',
+              source: backupPath,
+              dest: path,
+              originalStats,
+              timestamp: new Date(),
+            }
+          : undefined
+      );
     } catch (error) {
       this.fail(error);
     }
   }
-  
+
   public async mkdir(path: string, options: MkdirOptions = {}): Promise<void> {
     this.assertActive('mkdir');
     const step: TransactionStep = {
@@ -386,7 +411,7 @@ export class Transaction extends EventEmitter implements TransactionalShell {
       operation: 'mkdir',
       dest: path,
       options,
-      timestamp: new Date()
+      timestamp: new Date(),
     };
     if (this.recordDryRun(step)) return;
 
@@ -395,14 +420,17 @@ export class Transaction extends EventEmitter implements TransactionalShell {
       // pre-existing directory (and its contents) must be left alone.
       const created = await this.firstMissingAncestor(path);
       await this.ops.mkdir(path, { ...options, __internal: true });
-      this.recordStep(step, created
-        ? { stepId: step.id, operation: 'remove', dest: created, timestamp: new Date() }
-        : undefined);
+      this.recordStep(
+        step,
+        created
+          ? { stepId: step.id, operation: 'remove', dest: created, timestamp: new Date() }
+          : undefined
+      );
     } catch (error) {
       this.fail(error);
     }
   }
-  
+
   public async touch(path: string, options: TouchOptions = {}): Promise<void> {
     this.assertActive('touch');
     const step: TransactionStep = {
@@ -410,22 +438,38 @@ export class Transaction extends EventEmitter implements TransactionalShell {
       operation: 'touch',
       dest: path,
       options,
-      timestamp: new Date()
+      timestamp: new Date(),
     };
     if (this.recordDryRun(step)) return;
 
     try {
       const backupPath = await this.createBackup(path);
-      const createdParent = backupPath ? undefined : await this.firstMissingAncestor(dirname(resolve(path)));
+      const createdParent = backupPath
+        ? undefined
+        : await this.firstMissingAncestor(dirname(resolve(path)));
       await this.ops.touch(path, { ...options, __internal: true });
-      this.recordStep(step, backupPath
-        ? { stepId: step.id, operation: 'copy', source: backupPath, dest: path, timestamp: new Date() }
-        : { stepId: step.id, operation: 'remove', dest: createdParent ?? path, timestamp: new Date() });
+      this.recordStep(
+        step,
+        backupPath
+          ? {
+              stepId: step.id,
+              operation: 'copy',
+              source: backupPath,
+              dest: path,
+              timestamp: new Date(),
+            }
+          : {
+              stepId: step.id,
+              operation: 'remove',
+              dest: createdParent ?? path,
+              timestamp: new Date(),
+            }
+      );
     } catch (error) {
       this.fail(error);
     }
   }
-  
+
   /**
    * Run a command inside the transaction. A non-zero exit status throws a
    * COMMAND_FAILED ShellError so that `shell.transaction()` rolls back.
@@ -438,7 +482,7 @@ export class Transaction extends EventEmitter implements TransactionalShell {
       operation: 'exec',
       command,
       options,
-      timestamp: new Date()
+      timestamp: new Date(),
     };
     if (this.recordDryRun(step)) {
       return { stdout: '[DRY RUN]', stderr: '', code: 0, signal: null, success: true, duration: 0 };
@@ -455,9 +499,13 @@ export class Transaction extends EventEmitter implements TransactionalShell {
       this.fail(error);
     }
   }
-  
+
   /** Like {@link exec}: a non-zero exit status throws so the transaction rolls back. */
-  public async spawn(command: string, args: readonly string[] = [], options: SpawnOptions = {}): Promise<CommandResult> {
+  public async spawn(
+    command: string,
+    args: readonly string[] = [],
+    options: SpawnOptions = {}
+  ): Promise<CommandResult> {
     this.assertActive('spawn');
     const step: TransactionStep = {
       id: this.generateStepId(),
@@ -465,14 +513,17 @@ export class Transaction extends EventEmitter implements TransactionalShell {
       command,
       args,
       options,
-      timestamp: new Date()
+      timestamp: new Date(),
     };
     if (this.recordDryRun(step)) {
       return { stdout: '[DRY RUN]', stderr: '', code: 0, signal: null, success: true, duration: 0 };
     }
 
     try {
-      const result: CommandResult = await this.ops.spawn(command, args, { ...options, __internal: true });
+      const result: CommandResult = await this.ops.spawn(command, args, {
+        ...options,
+        __internal: true,
+      });
       if (!result.success) {
         throw ShellError.commandFailed([command, ...args].join(' '), result.code, result.stderr);
       }
@@ -482,7 +533,7 @@ export class Transaction extends EventEmitter implements TransactionalShell {
       this.fail(error);
     }
   }
-  
+
   public async writeFile(path: string, content: string): Promise<void> {
     this.assertActive('writeFile');
     const step: TransactionStep = {
@@ -490,30 +541,39 @@ export class Transaction extends EventEmitter implements TransactionalShell {
       operation: 'write',
       dest: path,
       content,
-      timestamp: new Date()
+      timestamp: new Date(),
     };
     if (this.recordDryRun(step)) return;
 
     try {
       const backupPath = await this.createBackup(path);
       await writeFile(path, content, 'utf-8');
-      this.recordStep(step, backupPath
-        ? { stepId: step.id, operation: 'copy', source: backupPath, dest: path, timestamp: new Date() }
-        : { stepId: step.id, operation: 'remove', dest: path, timestamp: new Date() });
+      this.recordStep(
+        step,
+        backupPath
+          ? {
+              stepId: step.id,
+              operation: 'copy',
+              source: backupPath,
+              dest: path,
+              timestamp: new Date(),
+            }
+          : { stepId: step.id, operation: 'remove', dest: path, timestamp: new Date() }
+      );
     } catch (error) {
       this.fail(error);
     }
   }
-  
+
   public async readFile(path: string): Promise<string> {
     return await readFile(path, 'utf-8');
   }
-  
+
   public async commit(): Promise<void> {
     if (this.state === 'timedout' || this.timedOut) {
       throw ShellError.timeout('transaction', this.options.timeout || 0);
     }
-    
+
     if (this.state !== 'running' && this.state !== 'pending') {
       throw new ShellError(
         'Cannot commit transaction in current state',
@@ -526,13 +586,13 @@ export class Transaction extends EventEmitter implements TransactionalShell {
         false
       );
     }
-    
+
     this.state = 'committed';
     this.endTime = new Date();
     this.clearTimer();
-    
+
     await this.removeBackups();
-    
+
     this.emit('committed', this.getResult());
   }
 
@@ -549,7 +609,7 @@ export class Transaction extends EventEmitter implements TransactionalShell {
       }
     }
   }
-  
+
   /**
    * Undo every completed step, newest first. Steps that fail to roll back are
    * reported through 'rollbackError' events and collected in the returned
@@ -560,7 +620,7 @@ export class Transaction extends EventEmitter implements TransactionalShell {
     if (this.state === 'rolled_back') {
       return; // Already rolled back
     }
-    
+
     if (this.state === 'committed') {
       throw new ShellError(
         'Cannot rollback committed transaction',
@@ -573,28 +633,27 @@ export class Transaction extends EventEmitter implements TransactionalShell {
         false
       );
     }
-    
+
     this.state = 'failed';
     this.endTime = new Date();
     this.clearTimer();
-    
+
     // Execute rollback steps in reverse order
     for (const rollbackStep of this.rollbackSteps) {
       try {
         if (this.options.onRollback) {
           this.options.onRollback(rollbackStep);
         }
-        
+
         await this.executeRollbackStep(rollbackStep);
         this.emit('rollbackStep', rollbackStep);
-        
       } catch (error) {
         this.rollbackErrors.push({ step: rollbackStep, error });
         this.emit('rollbackError', { step: rollbackStep, error });
         // Continue with other rollback steps even if one fails
       }
     }
-    
+
     if (this.rollbackErrors.length === 0) {
       await this.removeBackups();
     }
@@ -609,12 +668,17 @@ export class Transaction extends EventEmitter implements TransactionalShell {
   public getRollbackErrors(): readonly { step: RollbackStep; error: unknown }[] {
     return [...this.rollbackErrors];
   }
-  
+
   private async restore(backupPath: string, target: string): Promise<void> {
     if (await lexists(target)) {
       await this.ops.remove(target, { recursive: true, force: true, __internal: true });
     }
-    await this.ops.copy(backupPath, target, { recursive: true, preserve: true, followSymlinks: false, __internal: true });
+    await this.ops.copy(backupPath, target, {
+      recursive: true,
+      preserve: true,
+      followSymlinks: false,
+      __internal: true,
+    });
   }
 
   private async executeRollbackStep(step: RollbackStep): Promise<void> {
@@ -625,7 +689,7 @@ export class Transaction extends EventEmitter implements TransactionalShell {
           await this.restore(step.source, step.dest);
         }
         break;
-        
+
       case 'move':
         // Move back, then restore anything the move had overwritten.
         if (step.source && step.dest) {
@@ -635,7 +699,7 @@ export class Transaction extends EventEmitter implements TransactionalShell {
           }
         }
         break;
-        
+
       case 'remove':
         // Delete what the step created, then restore anything it had overwritten.
         if (step.dest) {
@@ -647,27 +711,27 @@ export class Transaction extends EventEmitter implements TransactionalShell {
           }
         }
         break;
-        
+
       case 'write':
         if (step.dest && step.originalContent !== undefined) {
           await writeFile(step.dest, step.originalContent, 'utf-8');
         }
         break;
-        
+
       default:
         // Unknown operation, skip
         break;
     }
   }
-  
+
   public getSteps(): readonly TransactionStep[] {
     return [...this.steps];
   }
-  
+
   public getState(): TransactionState {
     return this.state;
   }
-  
+
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- public API: the default keeps `result` usable without a type argument
   public getResult<T = any>(): TransactionResult<T> {
     return {
@@ -676,9 +740,11 @@ export class Transaction extends EventEmitter implements TransactionalShell {
       state: this.state,
       steps: this.getSteps(),
       rollbackSteps: [...this.rollbackSteps],
-      duration: this.endTime ? this.endTime.getTime() - this.startTime.getTime() : Date.now() - this.startTime.getTime(),
+      duration: this.endTime
+        ? this.endTime.getTime() - this.startTime.getTime()
+        : Date.now() - this.startTime.getTime(),
       startTime: this.startTime,
-      endTime: this.endTime
+      endTime: this.endTime,
     };
   }
 }
@@ -688,17 +754,19 @@ export class Transaction extends EventEmitter implements TransactionalShell {
  */
 export class TransactionManager extends EventEmitter {
   private transactions = new Map<string, Transaction>();
-  
+
   constructor(private shell: unknown) {
     super();
   }
-  
+
   public begin(options?: TransactionOptions): Transaction {
     const transaction = new Transaction(this.shell, options);
     this.transactions.set(transaction.getResult().id, transaction);
-    
+
     // Forward transaction events
-    transaction.on('step', (step) => this.emit('transactionStep', transaction.getResult().id, step));
+    transaction.on('step', (step) =>
+      this.emit('transactionStep', transaction.getResult().id, step)
+    );
     transaction.on('committed', (result: TransactionResult) => {
       this.emit('transactionCommitted', result);
       this.transactions.delete(result.id);
@@ -707,29 +775,31 @@ export class TransactionManager extends EventEmitter {
       this.emit('transactionRolledBack', result);
       this.transactions.delete(result.id);
     });
-    transaction.on('error', (error) => this.emit('transactionError', transaction.getResult().id, error));
-    
+    transaction.on('error', (error) =>
+      this.emit('transactionError', transaction.getResult().id, error)
+    );
+
     this.emit('transactionStarted', transaction.getResult());
     return transaction;
   }
-  
+
   public getTransaction(id: string): Transaction | undefined {
     return this.transactions.get(id);
   }
-  
+
   public getActiveTransactions(): Transaction[] {
     return Array.from(this.transactions.values());
   }
-  
+
   public async rollbackAll(): Promise<void> {
-    const promises = Array.from(this.transactions.values()).map(tx => 
-      tx.rollback().catch(() => {}) // Ignore individual rollback errors
+    const promises = Array.from(this.transactions.values()).map(
+      (tx) => tx.rollback().catch(() => {}) // Ignore individual rollback errors
     );
     await Promise.all(promises);
   }
-  
+
   public async commitAll(): Promise<void> {
-    const promises = Array.from(this.transactions.values()).map(tx => tx.commit());
+    const promises = Array.from(this.transactions.values()).map((tx) => tx.commit());
     await Promise.all(promises);
   }
 }
