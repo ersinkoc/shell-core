@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-02
+
 ### Changed
 - `engines.node` is now `>=18` (was `>=16.0.0`); Node 16 is end-of-life and no longer tested.
 - `"sideEffects": false` is declared, so bundlers can drop unused exports.
