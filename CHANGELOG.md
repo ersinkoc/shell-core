@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-02
+
 ### Fixed
 - Cancelling `exec()`/`spawn()` through an `AbortSignal` now kills the whole process tree, like
   a `timeout`: commands started by the shell kept running after the promise rejected. The
