@@ -73,7 +73,20 @@ async function killProcessTree(
   signal: NodeJS.Signals | number,
   alsoSignal: readonly number[] = []
 ): Promise<number[]> {
-  const descendants = child.pid !== undefined && !isWindows() ? await descendantPids(child.pid) : [];
+  if (isWindows()) {
+    // No signals on Windows: `taskkill /T /F` terminates the process and every
+    // process it started. Fall back to child.kill() if taskkill is unavailable.
+    if (child.pid !== undefined && child.exitCode === null && child.signalCode === null) {
+      const killed = await new Promise<boolean>((resolve) => {
+        const taskkill = nodeSpawn('taskkill', ['/T', '/F', '/PID', String(child.pid)], { stdio: 'ignore', windowsHide: true });
+        taskkill.once('error', () => resolve(false));
+        taskkill.once('close', (code: number | null) => resolve(code === 0));
+      });
+      if (!killed) child.kill(signal);
+    }
+    return [];
+  }
+  const descendants = child.pid !== undefined ? await descendantPids(child.pid) : [];
   if (child.exitCode === null && child.signalCode === null) child.kill(signal);
   const targets = [...new Set([...descendants, ...alsoSignal])];
   for (const pid of targets) {
@@ -94,6 +107,64 @@ function missingCwdError(cwd: string, operation: string): ShellError | undefined
   return existsSync(cwd)
     ? undefined
     : new ShellError(`Working directory does not exist: ${cwd}`, 'ENOENT', operation, cwd);
+}
+
+/** The error a cancelled command rejects with (the shape Node's own AbortError had). */
+function abortError(signal: AbortSignal, operation: string): ShellError {
+  const error = Object.assign(new Error('The operation was aborted', { cause: signal.reason }), {
+    name: 'AbortError',
+    code: 'ABORT_ERR'
+  });
+  return ShellError.fromNodeError(error, operation);
+}
+
+/** The error an output larger than `maxBuffer` rejects with (as for exec()). */
+function maxBufferError(stream: 'stdout' | 'stderr', operation: string): ShellError {
+  const error = Object.assign(new RangeError(`${stream} maxBuffer length exceeded`), {
+    code: 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER'
+  });
+  return ShellError.fromNodeError(error, operation);
+}
+
+/** cmd.exe metacharacters (escaped with `^`). */
+const CMD_METACHARS = /([()\][%!^"`<>&|;, *?])/g;
+
+/**
+ * Quote one argument for a command line that cmd.exe runs (`spawn()` with a shell on
+ * Windows). The argument is first quoted for the program's own parser (MSVCRT /
+ * CommandLineToArgvW: `\"` for quotes, backslashes doubled before a quote), then every
+ * cmd.exe metacharacter, including `%` and the quotes, is escaped with `^`, so cmd.exe
+ * neither expands `%VAR%` nor treats `&`, `|`, `<`, `>` as operators. Batch files
+ * (`.cmd`/`.bat`, e.g. npm shims) re-parse their arguments, so they are escaped twice.
+ *
+ * @internal exported for tests
+ */
+export function quoteCmdArgument(arg: string, batchFile = false): string {
+  const quoted = `"${arg.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\*)$/, '$1$1')}"`.replace(CMD_METACHARS, '^$1');
+  return batchFile ? quoted.replace(CMD_METACHARS, '^$1') : quoted;
+}
+
+/**
+ * Whether the program a Windows command line starts is a batch file: its first word
+ * ends in `.cmd`/`.bat`, or has no extension and resolves to one through the current
+ * directory, PATH and PATHEXT.
+ *
+ * @internal exported for tests
+ */
+export function isWindowsBatchFile(command: string, env: NodeJS.ProcessEnv, cwd: string): boolean {
+  const program = command.trim().split(/\s+/)[0] ?? '';
+  if (/\.(cmd|bat)$/i.test(program)) return true;
+  if (program === '' || extname(program) !== '' || /[\\/]/.test(program)) return false;
+  const lookup = (name: string): string | undefined =>
+    Object.entries(env).find(([key]) => key.toUpperCase() === name)?.[1];
+  const extensions = (lookup('PATHEXT') ?? '.COM;.EXE;.BAT;.CMD').split(';').filter(Boolean);
+  const dirs = [cwd, ...(lookup('PATH') ?? '').split(';').filter(Boolean)];
+  for (const dir of dirs) {
+    for (const extension of extensions) {
+      if (existsSync(join(dir, program + extension))) return /^\.(cmd|bat)$/i.test(extension);
+    }
+  }
+  return false;
 }
 
 /** Options accepted by {@link ProcessOperations.parallel}. */
@@ -143,9 +214,10 @@ export class ProcessOperations {
       maxBuffer: options.maxBuffer ?? 10 * 1024 * 1024, // 10MB
       encoding: options.encoding ?? 'utf8',
       shell: options.shell ?? true,
-      signal: options.signal,
+      // Cancellation is handled below so that the whole process tree is killed.
       windowsHide: isWindows() ? true : undefined
     };
+    const signal = options.signal;
 
     return new Promise<CommandResult>((resolve, reject) => {
       if (!(Number.isInteger(timeout) && timeout >= 0)) {
@@ -155,11 +227,32 @@ export class ProcessOperations {
         );
       }
 
+      if (signal?.aborted) {
+        reject(abortError(signal, 'exec'));
+        return;
+      }
+
       let timedOut = false;
+      let aborted = false;
       let timeoutHandle: NodeJS.Timeout | undefined;
+      const stopWaiting = (): void => {
+        // Like Node's own exec timeout: stop waiting for output still held open
+        // by processes that could not be signalled.
+        child.stdout?.destroy();
+        child.stderr?.destroy();
+      };
+      const onAbort = (): void => {
+        aborted = true;
+        void killProcessTree(child, 'SIGTERM').finally(() => {
+          stopWaiting();
+          reject(abortError(signal!, 'exec'));
+        });
+      };
 
       const child = nodeExec(command, execOptions as NodeExecOptions, (error, rawStdout, rawStderr) => {
         if (timeoutHandle) clearTimeout(timeoutHandle);
+        signal?.removeEventListener('abort', onAbort);
+        if (aborted) return; // rejected by onAbort
         const duration = Date.now() - startTime;
         const stdout = (rawStdout || '').toString();
         const stderr = (rawStderr || '').toString();
@@ -221,14 +314,10 @@ export class ProcessOperations {
       if (timeout > 0) {
         timeoutHandle = setTimeout(() => {
           timedOut = true;
-          void killProcessTree(child, 'SIGTERM').finally(() => {
-            // Like Node's own exec timeout: stop waiting for output still held open
-            // by processes that could not be signalled.
-            child.stdout?.destroy();
-            child.stderr?.destroy();
-          });
+          void killProcessTree(child, 'SIGTERM').finally(stopWaiting);
         }, timeout);
       }
+      signal?.addEventListener('abort', onAbort, { once: true });
 
       // Nothing can be written to the child through this API, so close its stdin:
       // commands that read stdin (cat, sort, ...) would otherwise wait forever.
@@ -275,9 +364,14 @@ export class ProcessOperations {
         stdio: options.stdio ?? 'pipe' as const,
         shell: options.shell ?? false,
         detached: options.detached ?? false,
-        windowsHide: options.windowsHide ?? (isWindows() ? true : undefined),
-        signal: options.signal
+        windowsHide: options.windowsHide ?? (isWindows() ? true : undefined)
+        // `signal` is handled below so that the whole process tree is killed.
       };
+      const signal = options.signal;
+      if (signal?.aborted) {
+        reject(abortError(signal, 'spawn'));
+        return;
+      }
 
       // In shell mode the arguments are quoted and appended to the command line,
       // which Node then runs through the configured shell (`/bin/sh -c`, `cmd.exe /d /s /c`
@@ -286,15 +380,17 @@ export class ProcessOperations {
       let actualArgs = [...args];
 
       if (spawnOptions.shell) {
-        const escapeArg = (arg: string): string => {
-          if (isWindows()) {
-            // Windows CMD escaping: wrap in quotes and escape internal quotes
-            return `"${arg.replace(/"/g, '""')}"`;
-          } else {
-            // Unix shell escaping: use single quotes and escape single quotes
-            return `'${arg.replace(/'/g, "'\\''")}'`;
-          }
-        };
+        const windows = isWindows();
+        if (windows && args.some(arg => /[\r\n]/.test(arg))) {
+          // cmd.exe ends the command at a line break: the rest would be lost or run.
+          reject(new ShellError('Arguments containing line breaks cannot be passed through cmd.exe', 'EINVAL', 'spawn'));
+          return;
+        }
+        const batchFile = windows && isWindowsBatchFile(command, spawnOptions.env, spawnOptions.cwd);
+        const escapeArg = (arg: string): string => windows
+          ? quoteCmdArgument(arg, batchFile)
+          // POSIX shells: single quotes, with each single quote written as '\''
+          : `'${arg.replace(/'/g, "'\\''")}'`;
 
         actualCommand = args.length > 0 ? `${command} ${args.map(escapeArg).join(' ')}` : command;
         actualArgs = [];
@@ -304,13 +400,34 @@ export class ProcessOperations {
 
       let stdout = '';
       let stderr = '';
+      let stdoutBytes = 0;
+      let stderrBytes = 0;
+      let settled = false;
       let timedOut = false;
       let timeoutHandle: NodeJS.Timeout | undefined;
       let killHandle: NodeJS.Timeout | undefined;
       const clearTimers = (): void => {
         if (timeoutHandle) clearTimeout(timeoutHandle);
         if (killHandle) clearTimeout(killHandle);
+        signal?.removeEventListener('abort', onAbort);
       };
+      // Cancellation and output overflow: kill the process tree, stop reading, reject.
+      const stop = (error: ShellError): void => {
+        if (settled) return;
+        settled = true;
+        clearTimers();
+        void killProcessTree(child, options.killSignal ?? 'SIGTERM').finally(() => {
+          child.stdout?.destroy();
+          child.stderr?.destroy();
+          reject(error);
+        });
+      };
+      function onAbort(): void {
+        stop(abortError(signal!, 'spawn'));
+      }
+      signal?.addEventListener('abort', onAbort, { once: true });
+      const encoding = options.encoding ?? 'utf8';
+      const overflowed = (bytes: number): boolean => options.maxBuffer !== undefined && bytes > options.maxBuffer;
 
       // Set up timeout: send killSignal (default SIGTERM), then SIGKILL after a grace
       // period if the process is still running (it may ignore SIGTERM).
@@ -349,8 +466,14 @@ export class ProcessOperations {
 
       // Handle stdout
       if (child.stdout) {
-        child.stdout.setEncoding(options.encoding ?? 'utf8');
+        child.stdout.setEncoding(encoding);
         child.stdout.on('data', (data: string) => {
+          if (settled) return;
+          stdoutBytes += Buffer.byteLength(data, encoding);
+          if (overflowed(stdoutBytes)) {
+            stop(maxBufferError('stdout', 'spawn'));
+            return;
+          }
           stdout += data;
           if (!options.silent) {
             process.stdout.write(data);
@@ -360,8 +483,14 @@ export class ProcessOperations {
 
       // Handle stderr
       if (child.stderr) {
-        child.stderr.setEncoding(options.encoding ?? 'utf8');
+        child.stderr.setEncoding(encoding);
         child.stderr.on('data', (data: string) => {
+          if (settled) return;
+          stderrBytes += Buffer.byteLength(data, encoding);
+          if (overflowed(stderrBytes)) {
+            stop(maxBufferError('stderr', 'spawn'));
+            return;
+          }
           stderr += data;
           if (!options.silent) {
             process.stderr.write(data);
@@ -370,16 +499,18 @@ export class ProcessOperations {
       }
 
       // Handle process completion
-      child.on('close', (code, signal) => {
+      child.on('close', (code, exitSignal) => {
         clearTimers();
+        if (settled) return;
+        settled = true;
 
         const duration = Date.now() - startTime;
-        const exitCode = typeof code === 'number' ? code : signal ? signalExitCode(signal) : 1;
+        const exitCode = typeof code === 'number' ? code : exitSignal ? signalExitCode(exitSignal) : 1;
         const result: CommandResult = {
           stdout,
           stderr,
           code: exitCode,
-          signal: signal || null,
+          signal: exitSignal || null,
           success: code === 0,
           duration,
           ...(timedOut ? { timedOut: true } : {})
@@ -391,6 +522,8 @@ export class ProcessOperations {
       // Handle errors
       child.on('error', (error) => {
         clearTimers();
+        if (settled) return;
+        settled = true;
 
         const nodeError = error as NodeJS.ErrnoException;
         

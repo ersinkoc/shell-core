@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- Cancelling `exec()`/`spawn()` through an `AbortSignal` now kills the whole process tree, like
+  a `timeout`: commands started by the shell kept running after the promise rejected. The
+  rejection is unchanged (`ShellError` with code `ABORT_ERR`); a signal that is already aborted
+  rejects without starting the command.
+- `spawn()` ignored `maxBuffer`. Output larger than `maxBuffer` (per stream, in bytes) now kills
+  the process tree and rejects with code `ERR_CHILD_PROCESS_STDIO_MAXBUFFER`, as `exec()` does.
+  `ProcessOperations#spawn` has no limit unless `maxBuffer` is passed; the shell's `spawn()`
+  uses `config.maxBuffer` (10 MB by default), so output above it now rejects there.
+- Windows: timeouts and cancellation run `taskkill /T /F /PID <pid>`, so the processes a
+  command started are terminated too (falling back to killing the child when taskkill fails).
+- Windows: `spawn()` with `shell: true` quoted arguments only with `"..."`, so cmd.exe still
+  expanded `%VAR%` inside them, and a trailing backslash swallowed the closing quote (merging
+  two arguments). Arguments are now quoted for the program (`\"`, doubled backslashes) and
+  every cmd.exe metacharacter, `%` included, is escaped with `^` (twice for `.cmd`/`.bat`
+  programs such as npm, which parse their arguments again). Arguments containing line breaks,
+  which cmd.exe cannot pass, are rejected with `EINVAL`.
+
 ## [1.2.1] - 2026-12-02
 
 ### Fixed

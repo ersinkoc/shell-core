@@ -172,6 +172,61 @@ describe('exit status propagation', { skip: isWin }, () => {
     }
   });
 
+  test('aborting a command kills the whole process tree', { timeout: 20000 }, async () => {
+    const running = (pid) => {
+      try {
+        if (existsSync('/proc/self/stat')) {
+          const stat = readFileSync(`/proc/${pid}/stat`, 'utf8');
+          return stat.slice(stat.lastIndexOf(')') + 2)[0] !== 'Z';
+        }
+        process.kill(pid, 0);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    const gone = async (pid) => {
+      for (let i = 0; i < 100 && running(pid); i++) await new Promise(r => setTimeout(r, 50));
+      return !running(pid);
+    };
+    // Gate: the command has written its background process id.
+    const pidFrom = async (file) => {
+      for (let i = 0; i < 200 && !(existsSync(file) && readFileSync(file, 'utf8').endsWith('\n')); i++) {
+        await new Promise(r => setTimeout(r, 25));
+      }
+      return Number(readFileSync(file, 'utf8'));
+    };
+    const dir = temp();
+    const pids = [];
+    try {
+      for (const run of [
+        (signal, file) => quiet().exec(`sleep 30 >/dev/null 2>&1 & echo $! > '${file}'; wait`, { signal }),
+        (signal, file) => quiet().spawn('sh', ['-c', `sleep 30 & echo $! > '${file}'; wait`], { signal })
+      ]) {
+        const file = join(dir, `pid${pids.length}`);
+        const controller = new AbortController();
+        const pending = run(controller.signal, file);
+        pids.push(await pidFrom(file));
+        controller.abort();
+        await assert.rejects(pending, err => err.code === 'ABORT_ERR' && err.message === 'The operation was aborted');
+        assert.equal(await gone(pids.at(-1)), true, 'background command survived the abort');
+      }
+    } finally {
+      for (const pid of pids) {
+        try { process.kill(pid, 'SIGKILL'); } catch { /* already gone */ }
+      }
+    }
+  });
+
+  test('spawn() honours maxBuffer like exec()', async () => {
+    const write = (n) => [process.execPath, ['-e', `process.stdout.write("x".repeat(${n}))`]];
+    const tooBig = err => err.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' && err.message === 'stdout maxBuffer length exceeded';
+    assert.equal((await quiet().spawn(...write(1000), { maxBuffer: 1000 })).stdout.length, 1000);
+    await assert.rejects(() => quiet().spawn(...write(1001), { maxBuffer: 1000 }), tooBig);
+    await assert.rejects(() => createShell({ silent: true, maxBuffer: 1000 }).spawn(...write(1001)), tooBig);
+    await assert.rejects(() => quiet().spawn('yes', [], { maxBuffer: 64 * 1024 }), tooBig);
+  });
+
   test('spawn without input closes stdin (cat does not hang)', { timeout: 5000 }, async () => {
     const result = await quiet().spawn('cat');
     assert.equal(result.code, 0);

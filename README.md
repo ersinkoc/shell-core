@@ -77,7 +77,7 @@ const shell = createShell({
   silent: false,          // Echo command output to this process's stdout/stderr
   fatal: false,           // See "Error handling" below
   verbose: false,         // Emit pipeline step events
-  maxBuffer: 1024 * 1024, // exec() output buffer size
+  maxBuffer: 1024 * 1024, // exec()/spawn() output limit (bytes per stream)
   timeout: 30000,         // Default command timeout (ms)
   retries: 3,             // Retries for transient file-system errors (EBUSY, EMFILE, ...)
   cwd: process.cwd()      // Working directory (note: configure({ cwd }) calls process.chdir)
@@ -92,7 +92,11 @@ const shell = createShell({
 - `exec`, `spawn`, `grep`, `readFile`, `writeFile` and the text helpers always reject on errors.
 - A command that runs but exits non-zero is **not** an error: `exec`/`spawn` resolve with
   `{ success: false, code }`. A command killed by a signal reports `signal` and code `128 + n`
-  (`timedOut: true` when the `timeout` fired).
+  (`timedOut: true` when the `timeout` fired). A timeout or an aborted `signal` kills the whole
+  process tree (`taskkill /T /F` on Windows); an aborted command rejects with code `ABORT_ERR`.
+- Output larger than `maxBuffer` (per stream, in bytes) rejects with code
+  `ERR_CHILD_PROCESS_STDIO_MAXBUFFER`, for `spawn` as for `exec`. `spawn` on `ProcessOperations`
+  has no limit unless `maxBuffer` is given; the shell's `spawn` uses `config.maxBuffer`.
 - `retries` only retries transient errors (`EBUSY`, `EMFILE`, `ENFILE`, `ENOSPC`, `TIMEOUT`).
   Commands are never re-run unless you pass an explicit `retry` option to `exec`/`spawn`.
 
@@ -358,7 +362,7 @@ async function deploy() {
 
 #### Command Execution
 - `exec(command, options?)` - Run a command line through the shell
-- `spawn(command, args?, options?)` - Run a program with an argument array (`input`, `timeout`, `killSignal`, `stdio`)
+- `spawn(command, args?, options?)` - Run a program with an argument array (`input`, `timeout`, `killSignal`, `stdio`, `maxBuffer`, `signal`)
 - `parallel(commands, options?)` - Run commands concurrently (`concurrency`, `failFast`)
 - `which(command)` - Locate an executable on `PATH`
 
@@ -380,7 +384,7 @@ interface ShellConfig {
   silent?: boolean;      // Suppress command output and error logging
   fatal?: boolean;       // Reject file operations on error (default: false)
   verbose?: boolean;     // Pipeline step events
-  maxBuffer?: number;    // exec() output buffer
+  maxBuffer?: number;    // exec()/spawn() output limit
   timeout?: number;      // Default command timeout (ms)
   retries?: number;      // Retries for transient file-system errors
   cwd?: string;          // Working directory
