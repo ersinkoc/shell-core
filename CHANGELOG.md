@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.2.1] - 2026-12-02
+
 ### Fixed
 - `spawn()` with `shell: true` ran the shell twice, so only the first word of the command
   reached it (`spawn('echo', ['hi'], { shell: true })` printed an empty line), and with
