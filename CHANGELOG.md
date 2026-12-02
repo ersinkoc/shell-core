@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Documentation
+- README "Build Script Automation": the asset loop copied `src/**/*.{json,css,html}` to
+  `dist/...` with `tx.copy`, which (like `cp`) does not create directories, so an asset in a
+  subdirectory of `src/` failed with `ENOENT` and rolled the whole build back. The example now
+  creates the target directory first (`tx.mkdir(dirname(target), { recursive: true })`).
+- README examples are run by the test suite (`tests/readme/readme-examples.test.js`) against a
+  scripted `child_process` (no real command runs) in a temporary directory, and type-checked
+  with the TypeScript compiler (strict); the test fails when a README example changes without it.
+
 ## [1.3.0] - 2026-12-02
 
 ### Fixed

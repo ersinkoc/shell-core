@@ -279,6 +279,7 @@ await watcher.close();
 ### Build Script Automation
 
 ```javascript
+import { dirname } from 'node:path';
 import { createShell } from '@oxog/shell-core';
 
 const shell = createShell({ fatal: true });
@@ -292,10 +293,12 @@ async function buildProject() {
     // Compile TypeScript (throws -> rollback if tsc fails)
     await tx.exec('tsc');
 
-    // Copy assets
+    // Copy assets (tx.copy does not create directories, like cp)
     const assets = await shell.glob('src/**/*.{json,css,html}');
     for (const asset of assets) {
-      await tx.copy(asset, asset.replace(/^src\//, 'dist/'));
+      const target = asset.replace(/^src\//, 'dist/');
+      await tx.mkdir(dirname(target), { recursive: true });
+      await tx.copy(asset, target);
     }
 
     // Minify JavaScript (arguments are passed without a shell)
