@@ -61,6 +61,20 @@ describe('command injection', { skip: isWin }, () => {
     assert.equal(existsSync(marker), false);
   });
 
+  test('spawn() in shell mode quotes every argument and runs the command once', async () => {
+    const dir = temp();
+    const marker = join(dir, 'pwned');
+    const args = ["it's", '', 'a b', '$HOME', `$(touch '${marker}')`, `\`touch '${marker}'\``, `x; touch '${marker}'`, 'line1\nline2'];
+    for (const shell of [true, '/bin/sh']) {
+      const result = await quiet().spawn(process.execPath, ['-e', 'console.log(JSON.stringify(process.argv.slice(1)))', ...args], { shell });
+      assert.equal(result.code, 0, `shell=${shell}: ${result.stderr}`);
+      assert.deepEqual(JSON.parse(result.stdout), args, `shell=${shell}`);
+      assert.equal(existsSync(marker), false, `shell=${shell}`);
+    }
+    const chained = await quiet().spawn('echo one; echo two', [], { shell: true });
+    assert.equal(chained.stdout, 'one\ntwo\n');
+  });
+
   test('GitPlugin rejects option-like remotes and branches', async () => {
     const sh = quiet();
     sh.use(new GitPlugin());
@@ -117,6 +131,47 @@ describe('exit status propagation', { skip: isWin }, () => {
     assert.ok(took < 8000, `took ${took}ms`);
   });
 
+  test('timeouts kill the whole process tree, not just the shell', { timeout: 20000 }, async () => {
+    // Gone = no longer exists or a zombie (Linux /proc); elsewhere signal 0 is used.
+    const exists = (pid) => {
+      try {
+        if (existsSync('/proc/self/stat')) {
+          const stat = readFileSync(`/proc/${pid}/stat`, 'utf8');
+          return stat.slice(stat.lastIndexOf(')') + 2)[0] !== 'Z';
+        }
+        process.kill(pid, 0);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    const gone = async (pid) => {
+      for (let i = 0; i < 100 && exists(pid); i++) await new Promise(r => setTimeout(r, 50));
+      return !exists(pid);
+    };
+    const dir = temp();
+    const pidFile = join(dir, 'pid');
+    const pids = [];
+    try {
+      const execResult = await quiet().exec(`sleep 30 >/dev/null 2>&1 & echo $! > '${pidFile}'; wait`, { timeout: 300 });
+      pids.push(Number(readFileSync(pidFile, 'utf8')));
+      assert.equal(execResult.timedOut, true);
+      assert.equal(await gone(pids[0]), true, 'exec: background command survived the timeout');
+
+      // The grandchild holds stdout open: spawn must still settle and kill it.
+      const started = Date.now();
+      const spawnResult = await quiet().spawn('sh', ['-c', `sleep 30 & echo $! > '${pidFile}'; wait`], { timeout: 300 });
+      pids.push(Number(readFileSync(pidFile, 'utf8')));
+      assert.equal(spawnResult.timedOut, true);
+      assert.ok(Date.now() - started < 10000, `spawn took ${Date.now() - started}ms`);
+      assert.equal(await gone(pids[1]), true, 'spawn: background command survived the timeout');
+    } finally {
+      for (const pid of pids) {
+        try { process.kill(pid, 'SIGKILL'); } catch { /* already gone */ }
+      }
+    }
+  });
+
   test('spawn without input closes stdin (cat does not hang)', { timeout: 5000 }, async () => {
     const result = await quiet().spawn('cat');
     assert.equal(result.code, 0);
@@ -144,6 +199,23 @@ describe('exit status propagation', { skip: isWin }, () => {
     const { stdout, stderr } = await run(process.execPath, ['--input-type=module', '-e', code]);
     assert.equal(stdout, '');
     assert.deepEqual(JSON.parse(stderr), [['one', 0], ['two', 0], ['', 2]]);
+  });
+});
+
+describe('command errors', () => {
+  test('a missing working directory is reported as such, not as "Command not found"', async () => {
+    const missing = join(temp(), 'does-not-exist');
+    for (const run of [
+      () => quiet().exec('echo hi', { cwd: missing }),
+      () => quiet().spawn(process.execPath, ['-v'], { cwd: missing })
+    ]) {
+      await assert.rejects(run, err => err.code === 'ENOENT' && err.path === missing &&
+        err.message === `Working directory does not exist: ${missing}`);
+    }
+    await assert.rejects(
+      () => quiet().spawn('definitely-not-a-command-xyz', [], { cwd: temp() }),
+      err => err.code === 'ENOENT' && err.message === 'Command not found: definitely-not-a-command-xyz'
+    );
   });
 });
 

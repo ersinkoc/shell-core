@@ -1,7 +1,9 @@
-import { exec as nodeExec, spawn as nodeSpawn, type ExecOptions as NodeExecOptions, type SpawnOptions as NodeSpawnOptions } from 'child_process';
+import { exec as nodeExec, execFile as nodeExecFile, spawn as nodeSpawn, type ChildProcess, type ExecOptions as NodeExecOptions, type SpawnOptions as NodeSpawnOptions } from 'child_process';
 import { constants as osConstants } from 'os';
-import { access, constants as fsConstants, stat } from 'fs/promises';
+import { existsSync } from 'fs';
+import { access, constants as fsConstants, readdir, readFile, stat } from 'fs/promises';
 import { delimiter, extname, isAbsolute, join } from 'path';
+import { promisify } from 'util';
 import type { ExecOptions, SpawnOptions, CommandResult } from './types.js';
 import { ShellError, withRetry } from './errors.js';
 import { resolvePath, isWindows } from './utils.js';
@@ -12,6 +14,86 @@ import { resolvePath, isWindows } from './utils.js';
 function signalExitCode(signal: string): number {
   const number = (osConstants.signals as Record<string, number | undefined>)[signal];
   return 128 + (number ?? 0);
+}
+
+/** `[pid, ppid]` for every visible process (POSIX). */
+async function processTable(): Promise<[number, number][]> {
+  if (process.platform === 'linux') {
+    const table: [number, number][] = [];
+    for (const entry of await readdir('/proc')) {
+      if (!/^\d+$/.test(entry)) continue;
+      try {
+        // Format: "pid (comm) state ppid ..."; comm may contain spaces and parentheses.
+        const fields = await readFile(`/proc/${entry}/stat`, 'utf8');
+        const ppid = Number(fields.slice(fields.lastIndexOf(')') + 2).split(' ')[1]);
+        table.push([Number(entry), ppid]);
+      } catch {
+        // The process exited while the table was read.
+      }
+    }
+    return table;
+  }
+  const { stdout } = await promisify(nodeExecFile)('ps', ['-A', '-o', 'pid=,ppid=']);
+  return stdout.split('\n')
+    .map(line => line.trim().split(/\s+/).map(Number) as [number, number])
+    .filter(([pid, ppid]) => Number.isInteger(pid) && Number.isInteger(ppid));
+}
+
+/** PIDs of every descendant of `rootPid` (best effort: empty when the table cannot be read). */
+async function descendantPids(rootPid: number): Promise<number[]> {
+  let table: [number, number][];
+  try {
+    table = await processTable();
+  } catch {
+    return [];
+  }
+  const found: number[] = [];
+  const queue = [rootPid];
+  while (queue.length > 0) {
+    const parent = queue.shift()!;
+    for (const [pid, ppid] of table) {
+      if (ppid === parent && pid !== rootPid && !found.includes(pid)) {
+        found.push(pid);
+        queue.push(pid);
+      }
+    }
+  }
+  return found;
+}
+
+/**
+ * Signal a child and, on POSIX, every process it started (a shell's commands,
+ * `npm run` scripts, ...). Killing only the direct child leaves its descendants
+ * running, and those holding the output pipes keep the command from finishing.
+ * The descendants are collected before the child is signalled, while they are
+ * still attached to it.
+ */
+async function killProcessTree(
+  child: ChildProcess,
+  signal: NodeJS.Signals | number,
+  alsoSignal: readonly number[] = []
+): Promise<number[]> {
+  const descendants = child.pid !== undefined && !isWindows() ? await descendantPids(child.pid) : [];
+  if (child.exitCode === null && child.signalCode === null) child.kill(signal);
+  const targets = [...new Set([...descendants, ...alsoSignal])];
+  for (const pid of targets) {
+    try {
+      process.kill(pid, signal);
+    } catch {
+      // Already exited.
+    }
+  }
+  return targets;
+}
+
+/**
+ * Spawning fails with ENOENT both when the program and when the working directory
+ * is missing. Returns the error to report for a missing `cwd`, if that is the cause.
+ */
+function missingCwdError(cwd: string, operation: string): ShellError | undefined {
+  return existsSync(cwd)
+    ? undefined
+    : new ShellError(`Working directory does not exist: ${cwd}`, 'ENOENT', operation, cwd);
 }
 
 /** Options accepted by {@link ProcessOperations.parallel}. */
@@ -52,10 +134,12 @@ export class ProcessOperations {
   }
 
   private execImpl(command: string, options: ExecOptions, startTime: number): Promise<CommandResult> {
+    const timeout = options.timeout ?? 30000;
     const execOptions = {
       cwd: options.cwd ? resolvePath(options.cwd) : process.cwd(),
       env: { ...process.env, ...options.env },
-      timeout: options.timeout ?? 30000,
+      // The timeout is enforced below so that the whole process tree is killed.
+      timeout: 0,
       maxBuffer: options.maxBuffer ?? 10 * 1024 * 1024, // 10MB
       encoding: options.encoding ?? 'utf8',
       shell: options.shell ?? true,
@@ -64,7 +148,18 @@ export class ProcessOperations {
     };
 
     return new Promise<CommandResult>((resolve, reject) => {
+      if (!(Number.isInteger(timeout) && timeout >= 0)) {
+        throw Object.assign(
+          new RangeError(`The value of "timeout" is out of range. It must be an unsigned integer. Received ${String(timeout)}`),
+          { code: 'ERR_OUT_OF_RANGE' }
+        );
+      }
+
+      let timedOut = false;
+      let timeoutHandle: NodeJS.Timeout | undefined;
+
       const child = nodeExec(command, execOptions as NodeExecOptions, (error, rawStdout, rawStderr) => {
+        if (timeoutHandle) clearTimeout(timeoutHandle);
         const duration = Date.now() - startTime;
         const stdout = (rawStdout || '').toString();
         const stderr = (rawStderr || '').toString();
@@ -92,7 +187,7 @@ export class ProcessOperations {
 
         if (typeof nodeError.code === 'string') {
           if (nodeError.code === 'ENOENT') {
-            reject(new ShellError(
+            reject(missingCwdError(execOptions.cwd, 'exec') ?? new ShellError(
               `Command not found: ${command}`,
               'ENOENT',
               'exec',
@@ -115,13 +210,25 @@ export class ProcessOperations {
             signal: nodeError.signal,
             success: false,
             duration,
-            timedOut: Boolean(nodeError.killed && execOptions.timeout > 0 && duration >= execOptions.timeout)
+            timedOut
           });
           return;
         }
 
         reject(ShellError.fromNodeError(asErrno, 'exec'));
       });
+
+      if (timeout > 0) {
+        timeoutHandle = setTimeout(() => {
+          timedOut = true;
+          void killProcessTree(child, 'SIGTERM').finally(() => {
+            // Like Node's own exec timeout: stop waiting for output still held open
+            // by processes that could not be signalled.
+            child.stdout?.destroy();
+            child.stderr?.destroy();
+          });
+        }, timeout);
+      }
 
       // Nothing can be written to the child through this API, so close its stdin:
       // commands that read stdin (cat, sort, ...) would otherwise wait forever.
@@ -172,15 +279,13 @@ export class ProcessOperations {
         signal: options.signal
       };
 
-      // BUG-008 FIX: Properly quote arguments when using shell mode
-      // NOTE: For security, it's better to avoid shell mode entirely and use spawn directly
-      // If shell mode is needed, args should be properly escaped
+      // In shell mode the arguments are quoted and appended to the command line,
+      // which Node then runs through the configured shell (`/bin/sh -c`, `cmd.exe /d /s /c`
+      // or the `shell` path given). Node itself only joins arguments with spaces.
       let actualCommand = command;
       let actualArgs = [...args];
 
-      if (spawnOptions.shell === true) {
-        // When shell is true, construct command string with proper quoting
-        // Helper to escape shell arguments
+      if (spawnOptions.shell) {
         const escapeArg = (arg: string): string => {
           if (isWindows()) {
             // Windows CMD escaping: wrap in quotes and escape internal quotes
@@ -191,16 +296,8 @@ export class ProcessOperations {
           }
         };
 
-        const quotedArgs = args.map(escapeArg).join(' ');
-        const fullCommand = args.length > 0 ? `${command} ${quotedArgs}` : command;
-
-        if (isWindows()) {
-          actualCommand = 'cmd';
-          actualArgs = ['/c', fullCommand];
-        } else {
-          actualCommand = '/bin/sh';
-          actualArgs = ['-c', fullCommand];
-        }
+        actualCommand = args.length > 0 ? `${command} ${args.map(escapeArg).join(' ')}` : command;
+        actualArgs = [];
       }
 
       const child = nodeSpawn(actualCommand, actualArgs, spawnOptions as NodeSpawnOptions);
@@ -220,11 +317,17 @@ export class ProcessOperations {
       if (options.timeout && options.timeout > 0) {
         timeoutHandle = setTimeout(() => {
           timedOut = true;
-          child.kill(options.killSignal ?? 'SIGTERM');
+          const terminated = killProcessTree(child, options.killSignal ?? 'SIGTERM');
           killHandle = setTimeout(() => {
-            if (child.exitCode === null && child.signalCode === null) {
-              child.kill('SIGKILL');
-            }
+            // Escalate for the child and the descendants signalled above (they may
+            // have been re-parented once the child exited).
+            void terminated
+              .then(signalled => killProcessTree(child, 'SIGKILL', signalled))
+              .finally(() => {
+                // Stop waiting for output held open by processes that survived.
+                child.stdout?.destroy();
+                child.stderr?.destroy();
+              });
           }, 5000);
           killHandle.unref();
         }, options.timeout);
@@ -292,7 +395,7 @@ export class ProcessOperations {
         const nodeError = error as NodeJS.ErrnoException;
         
         if (nodeError.code === 'ENOENT') {
-          reject(new ShellError(
+          reject(missingCwdError(spawnOptions.cwd, 'spawn') ?? new ShellError(
             `Command not found: ${actualCommand}`,
             'ENOENT',
             'spawn',

@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- `spawn()` with `shell: true` ran the shell twice, so only the first word of the command
+  reached it (`spawn('echo', ['hi'], { shell: true })` printed an empty line), and with
+  `shell: '/bin/bash'` (a shell path) the arguments were not quoted at all, so `$(...)`, `;`
+  and backticks in an argument were executed. Arguments are now always quoted and the
+  command line runs through the requested shell exactly once.
+- A `timeout` now kills the whole process tree on Linux and macOS, not just the shell:
+  commands started by the shell (`npm run ...`, `cmd &`, pipelines) kept running after
+  `exec()` reported `timedOut`, and `spawn()` did not settle until they exited when they
+  held its output open. Processes that ignore SIGTERM are still escalated to SIGKILL.
+- `exec()`/`spawn()` with a `cwd` that does not exist reject with
+  `Working directory does not exist: <cwd>` (code `ENOENT`, `path` set) instead of the
+  misleading `Command not found: <command>`.
+
 ## [1.2.0] - 2026-12-02
 
 ### Changed
