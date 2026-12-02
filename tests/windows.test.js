@@ -112,6 +112,24 @@ describe('cmd.exe quoting', () => {
     }
   });
 
+  test('PATH set by a shell env next to process.env Path: the one the child gets is used', async () => {
+    // A shell's env is merged over process.env, so both keys can be present; Node.js gives
+    // the child the first in sorted order (PATH < Path), and so do these lookups.
+    const dir = mkdtempSync(join(tmpdir(), 'sc-windows-'));
+    try {
+      writeFileSync(join(dir, 'npm.CMD'), '');
+      writeFileSync(join(dir, 'tool.EXE'), '');
+      const env = { Path: 'C:\\nope', PATH: dir, PATHEXT: '.COM;.EXE;.BAT;.CMD' };
+      assert.equal(isWindowsBatchFile('npm', env, '/nonexistent'), true);
+      const p = new ProcessOperations();
+      assert.equal(await p.which('tool', env), join(dir, 'tool.EXE'));
+      assert.equal(await p.which('tool', { ...env, PATH: undefined }), null);
+      assert.equal(await p.which('tool', { path: dir, pathext: '.EXE' }), join(dir, 'tool.EXE'));
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   test('spawn(..., { shell: true }) builds the quoted line and rejects line breaks', async () => {
     const p = new ProcessOperations();
     state.calls.length = 0;

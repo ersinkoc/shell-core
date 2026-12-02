@@ -38,7 +38,18 @@ export interface MapStep<TInput, TOutput> extends PipelineStep<TInput, TOutput> 
 
 export type AnyPipelineStep<T> = TransformStep<T> | FilterStep<T> | MapStep<T, unknown>;
 
-export class Pipeline<T = string> extends EventEmitter {
+/**
+ * A chain of steps run over a list of items by {@link Pipeline.execute}.
+ *
+ * - `T` is the type of the items at this point of the chain: what the next
+ *   `transform`/`filter`/`map` callback receives. `map<U>()` and
+ *   `transform<U>()` return a `Pipeline<U, TIn>`.
+ * - `TIn` is the type of the items `execute()` accepts. It does not change
+ *   along the chain, so `shell.pipeline().map(async (url) => fetchStatus(url))`
+ *   still executes over the input URLs. When it is not given (`Pipeline<T>`),
+ *   `execute()` accepts any input.
+ */
+export class Pipeline<T = string, TIn = unknown> extends EventEmitter {
   protected steps: AnyPipelineStep<unknown>[] = [];
   protected readonly options: PipelineOptions;
   protected readonly shellInstance: unknown;
@@ -55,7 +66,7 @@ export class Pipeline<T = string> extends EventEmitter {
     };
   }
 
-  public transform<U>(fn: (input: T) => U | Promise<U>, name?: string): Pipeline<U> {
+  public transform<U>(fn: (input: T) => U | Promise<U>, name?: string): Pipeline<U, TIn> {
     const step: AnyPipelineStep<unknown> = {
       type: 'transform' as const,
       name: name ?? `transform-${this.steps.length}`,
@@ -63,10 +74,13 @@ export class Pipeline<T = string> extends EventEmitter {
     };
 
     this.steps.push(step);
-    return this as unknown as Pipeline<U>;
+    return this as unknown as Pipeline<U, TIn>;
   }
 
-  public filter(predicate: (input: T) => boolean | Promise<boolean>, name?: string): Pipeline<T> {
+  public filter(
+    predicate: (input: T) => boolean | Promise<boolean>,
+    name?: string
+  ): Pipeline<T, TIn> {
     const step: FilterStep<T> = {
       type: 'filter',
       name: name ?? `filter-${this.steps.length}`,
@@ -77,7 +91,7 @@ export class Pipeline<T = string> extends EventEmitter {
     return this;
   }
 
-  public map<U>(fn: (input: T) => U | Promise<U>, name?: string): Pipeline<U> {
+  public map<U>(fn: (input: T) => U | Promise<U>, name?: string): Pipeline<U, TIn> {
     const step: MapStep<T, U> = {
       type: 'map',
       name: name ?? `map-${this.steps.length}`,
@@ -85,21 +99,21 @@ export class Pipeline<T = string> extends EventEmitter {
     };
 
     this.steps.push(step);
-    return this as unknown as Pipeline<U>;
+    return this as unknown as Pipeline<U, TIn>;
   }
 
-  public parallel(concurrency: number): Pipeline<T> {
+  public parallel(concurrency: number): Pipeline<T, TIn> {
     (this.options as { parallel?: number }).parallel = concurrency;
     return this;
   }
 
-  public progress(callback: ProgressCallback): Pipeline<T> {
+  public progress(callback: ProgressCallback): Pipeline<T, TIn> {
     this.on('progress', callback);
     return this;
   }
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- public API: step outputs are untyped
-  public async execute(input: T[] | T): Promise<any[]> {
+  public async execute(input: TIn[] | TIn): Promise<any[]> {
     const inputs = Array.isArray(input) ? input : [input];
 
     if (this.options.dryRun) {
@@ -283,7 +297,7 @@ interface PipelineShell {
   ): Promise<void>;
 }
 
-export class FilePipeline extends Pipeline<string> {
+export class FilePipeline extends Pipeline<string, string> {
   constructor(shellInstance: unknown, options: PipelineOptions = {}) {
     super(shellInstance, options);
   }
@@ -501,14 +515,14 @@ export class FilePipeline extends Pipeline<string> {
     return await super.execute([...given, ...found]);
   }
 
-  public getInfo(): Pipeline<FileInfo> {
+  public getInfo(): Pipeline<FileInfo, string> {
     return this.map(async (path: string) => {
       return await getFileInfo(path);
     }, 'getInfo');
   }
 }
 
-export class TextPipeline extends Pipeline<string> {
+export class TextPipeline extends Pipeline<string, string> {
   constructor(shellInstance: unknown, options: PipelineOptions = {}) {
     super(shellInstance, options);
   }
@@ -678,7 +692,7 @@ export class TextPipeline extends Pipeline<string> {
     return this;
   }
 
-  public count(): Pipeline<number> {
+  public count(): Pipeline<number, string> {
     const step = {
       name: 'count',
       type: 'transform' as const,
@@ -687,10 +701,10 @@ export class TextPipeline extends Pipeline<string> {
 
     const newPipeline = new TextPipeline(this.shellInstance, this.options);
     newPipeline.steps = [...this.steps, step];
-    return newPipeline as unknown as Pipeline<number>;
+    return newPipeline as unknown as Pipeline<number, string>;
   }
 
-  public join(separator = '\n'): Pipeline<string> {
+  public join(separator = '\n'): Pipeline<string, string> {
     const step = {
       name: 'join',
       type: 'transform' as const,

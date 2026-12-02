@@ -96,11 +96,19 @@ export class Shell extends EventEmitter implements ShellCore {
       process.chdir(config.cwd);
     }
 
-    if (config.env) {
-      Object.assign(process.env, config.env);
-    }
+    // `env` is not copied into process.env: it is the environment of the commands
+    // this shell runs (see commandEnv), so other shells and in-process code are
+    // not affected.
 
     this.emit('configChanged', this.config);
+  }
+
+  /**
+   * The environment of a command this shell runs: `process.env`, then the
+   * shell's `env` setting, then the command's own `env` option.
+   */
+  private commandEnv(env?: Record<string, string>): Record<string, string> {
+    return { ...process.env, ...this.config.env, ...env } as Record<string, string>;
   }
 
   /**
@@ -371,13 +379,13 @@ export class Shell extends EventEmitter implements ShellCore {
   public async exec(command: string, options?: ExecOptions): Promise<CommandResult> {
     const mergedOptions = {
       cwd: this.config.cwd,
-      env: this.config.env,
       timeout: this.config.timeout,
       maxBuffer: this.config.maxBuffer,
       encoding: this.config.encoding,
       shell: this.config.shell,
       silent: this.config.silent,
       ...options,
+      env: this.commandEnv(options?.env),
       // Commands are not idempotent: they are only re-run when the caller asks for it
       // explicitly. A non-zero exit is returned as `{ success: false, code }`.
       retry: options?.retry,
@@ -401,13 +409,13 @@ export class Shell extends EventEmitter implements ShellCore {
   ): Promise<CommandResult> {
     const mergedOptions = {
       cwd: this.config.cwd,
-      env: this.config.env,
       timeout: this.config.timeout,
       maxBuffer: this.config.maxBuffer,
       encoding: this.config.encoding,
       shell: false, // spawn defaults to false unless explicitly set
       silent: this.config.silent,
       ...options,
+      env: this.commandEnv(options?.env),
       retry: options?.retry,
     };
 
@@ -424,7 +432,7 @@ export class Shell extends EventEmitter implements ShellCore {
 
   public async which(command: string): Promise<string | null> {
     try {
-      const result = await this.process.which(command);
+      const result = await this.process.which(command, this.commandEnv());
       this.emit('operationComplete', { operation: 'which', command, result });
       return result;
     } catch (error) {
@@ -440,12 +448,18 @@ export class Shell extends EventEmitter implements ShellCore {
       | readonly { command: string; args?: readonly string[]; options?: SpawnOptions }[],
     options?: { concurrency?: number; failFast?: boolean }
   ): Promise<CommandResult[]> {
+    // A command's own env is merged over the shell's, as in exec() and spawn().
+    const scoped = commands.map((cmd) =>
+      typeof cmd !== 'string' && cmd.options?.env
+        ? { ...cmd, options: { ...cmd.options, env: this.commandEnv(cmd.options.env) } }
+        : cmd
+    ) as typeof commands;
     const mergedOptions = {
       concurrency: this.config.parallel,
       ...options,
       execOptions: {
         cwd: this.config.cwd,
-        env: this.config.env,
+        env: this.commandEnv(),
         timeout: this.config.timeout,
         maxBuffer: this.config.maxBuffer,
         encoding: this.config.encoding,
@@ -455,7 +469,7 @@ export class Shell extends EventEmitter implements ShellCore {
     };
 
     try {
-      const results = await this.process.parallel(commands, mergedOptions);
+      const results = await this.process.parallel(scoped, mergedOptions);
       this.emit('operationComplete', { operation: 'parallel', commands, results });
       return results;
     } catch (error) {
@@ -572,7 +586,7 @@ export class Shell extends EventEmitter implements ShellCore {
   }
 
   // Pipeline operations
-  public pipeline(options?: PipelineOptions): Pipeline<string> {
+  public pipeline(options?: PipelineOptions): Pipeline<string, string> {
     return new Pipeline(this, {
       parallel: this.config.parallel,
       verbose: this.config.verbose,

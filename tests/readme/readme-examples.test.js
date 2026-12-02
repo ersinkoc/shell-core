@@ -774,10 +774,6 @@ describe('README examples type-check (TypeScript, strict)', () => {
     // (blockN = the Nth code block of README.md, from 0; line within the block); anything else
     // (a wrong name, argument or option) fails the test.
     expect(problems).toEqual([
-      // Pipeline Operations: `pipeline().map(fn)` returns Pipeline<U>, whose execute() then
-      // expects the *mapped* type as its input (Pipeline has a single type parameter), so
-      // `execute(urls)` does not compile after `.map(async (url) => fetchStatus(url))`.
-      "block6.ts:16 TS2345 Argument of type 'string[]' is not assignable to parameter of type 'number | number[]'.   Type 'string[]' is not assignable to type 'number[]'.     Type 'string' is not assignable to type 'number'.",
       // catch (error) { error.message }: `error` is `unknown` in strict TypeScript
       "block7.ts:15 TS18046 'error' is of type 'unknown'.",
       // Plugin System: untyped plugin functions; plugin commands are added at runtime

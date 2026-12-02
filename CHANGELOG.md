@@ -7,6 +7,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- `createShell({ env })` and `shell.configure({ env })` copied the variables into the global
+  `process.env` (`Object.assign(process.env, env)`). They leaked into every other shell (including
+  the default `shell` export), into in-process code and into later commands of the whole program,
+  and kept accumulating across `configure()` calls. `env` is now the environment of the commands
+  this shell runs only: `exec()`, `spawn()`, `parallel()`, `tx.exec()`/`tx.spawn()` and plugin
+  commands run with `process.env`, then the shell's `env`, then the command's own `env` option
+  (which is now merged over the shell's `env` instead of replacing it). `which()` searches the
+  shell's `PATH`. On Windows, where a merged environment can hold both `Path` and `PATH`,
+  `which()` and the batch-file detection of `spawn()` read the key Node.js passes to the child
+  (the first in sorted order); the detection used to read the first key it found.
+  **Behaviour change:** code that read a variable set through the shell's `env`
+  from `process.env` must set it on `process.env` itself; and `configure({ env })` replaces the
+  shell's `env` (as `getConfig().env` already showed) instead of adding to what earlier calls set.
+- `Pipeline` had a single type parameter, used both for the items in the chain and for the input
+  of `execute()`, so after `map<U>()`/`transform<U>()` `execute()` expected `U`:
+  `shell.pipeline().map(async (url) => fetchStatus(url)).execute(urls)` did not compile
+  (TS2345). It is now `Pipeline<T, TIn = unknown>`: `T` is still the item type (what the next
+  callback receives), `TIn` the input `execute()` takes, kept along the chain.
+  `shell.pipeline()`, `filePipeline()` and `textPipeline()` take `string` input, so
+  `map()`/`transform()`/`filter()` return `Pipeline<U, string>`, `getInfo()` returns
+  `Pipeline<FileInfo, string>` and `count()` `Pipeline<number, string>`. A hand-written
+  `Pipeline<T>` still compiles (its `execute()` accepts any input), and every value above is
+  still assignable to it.
+
 ### Documentation
 - README "Build Script Automation": the asset loop copied `src/**/*.{json,css,html}` to
   `dist/...` with `tx.copy`, which (like `cp`) does not create directories, so an asset in a

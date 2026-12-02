@@ -159,6 +159,22 @@ export function quoteCmdArgument(arg: string, batchFile = false): string {
 }
 
 /**
+ * The value of a Windows environment variable in `env`. Names are
+ * case-insensitive there; when several keys match (`Path` from process.env and
+ * `PATH` from a shell's `env`), the first in sorted order wins, as it does for
+ * the environment Node.js gives a child process on Windows.
+ */
+function windowsEnvValue(
+  env: Readonly<Record<string, string | undefined>>,
+  name: string
+): string | undefined {
+  const key = Object.keys(env)
+    .filter((candidate) => candidate.toUpperCase() === name)
+    .sort()[0];
+  return key === undefined ? undefined : env[key];
+}
+
+/**
  * Whether the program a Windows command line starts is a batch file: its first word
  * ends in `.cmd`/`.bat`, or has no extension and resolves to one through the current
  * directory, PATH and PATHEXT.
@@ -169,10 +185,10 @@ export function isWindowsBatchFile(command: string, env: NodeJS.ProcessEnv, cwd:
   const program = command.trim().split(/\s+/)[0] ?? '';
   if (/\.(cmd|bat)$/i.test(program)) return true;
   if (program === '' || extname(program) !== '' || /[\\/]/.test(program)) return false;
-  const lookup = (name: string): string | undefined =>
-    Object.entries(env).find(([key]) => key.toUpperCase() === name)?.[1];
-  const extensions = (lookup('PATHEXT') ?? '.COM;.EXE;.BAT;.CMD').split(';').filter(Boolean);
-  const dirs = [cwd, ...(lookup('PATH') ?? '').split(';').filter(Boolean)];
+  const extensions = (windowsEnvValue(env, 'PATHEXT') ?? '.COM;.EXE;.BAT;.CMD')
+    .split(';')
+    .filter(Boolean);
+  const dirs = [cwd, ...(windowsEnvValue(env, 'PATH') ?? '').split(';').filter(Boolean)];
   for (const dir of dirs) {
     for (const extension of extensions) {
       if (existsSync(join(dir, program + extension))) return /^\.(cmd|bat)$/i.test(extension);
@@ -590,15 +606,22 @@ export class ProcessOperations {
   /**
    * Locate an executable on PATH (like `which`/`where`). Implemented in-process:
    * the name is never passed to a shell, so it cannot inject commands.
+   * `env` supplies PATH (and PATHEXT on Windows); it defaults to `process.env`.
    */
-  public async which(command: string): Promise<string | null> {
+  public async which(
+    command: string,
+    env: Readonly<Record<string, string | undefined>> = process.env
+  ): Promise<string | null> {
     if (!command || typeof command !== 'string' || /[\0\r\n]/.test(command)) {
       return null;
     }
 
     const windows = isWindows();
     const extensions = windows
-      ? ['', ...(process.env.PATHEXT ?? '.COM;.EXE;.BAT;.CMD').split(';').filter(Boolean)]
+      ? [
+          '',
+          ...(windowsEnvValue(env, 'PATHEXT') ?? '.COM;.EXE;.BAT;.CMD').split(';').filter(Boolean),
+        ]
       : [''];
     const hasExtension = windows && extname(command) !== '';
 
@@ -626,7 +649,9 @@ export class ProcessOperations {
       return null;
     }
 
-    const dirs = (process.env.PATH ?? process.env.Path ?? '').split(delimiter).filter(Boolean);
+    const dirs = ((windows ? windowsEnvValue(env, 'PATH') : env.PATH) ?? env.Path ?? '')
+      .split(delimiter)
+      .filter(Boolean);
     if (windows) dirs.unshift(process.cwd());
 
     for (const dir of dirs) {

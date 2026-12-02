@@ -193,6 +193,11 @@ export interface ShellConfig {
   timeout?: number;
   retries?: number;
   cwd?: string;
+  /**
+   * Environment of the commands the shell runs (`exec`, `spawn`, `parallel`, and the PATH
+   * `which` searches), merged over `process.env`; a command's own `env` option is merged
+   * over it. `process.env` itself is not changed.
+   */
   env?: Record<string, string>;
   shell?: boolean | string;
   encoding?: BufferEncoding;
