@@ -277,7 +277,7 @@ export class TextOperations {
 
       try {
         const content = await readFile(resolvedFile, 'utf-8');
-        lines = content.split('\n').filter((line) => line.length > 0);
+        lines = splitLines(content).filter((line) => line.length > 0);
       } catch (error) {
         throw ShellError.fromNodeError(error as NodeJS.ErrnoException, 'sort', resolvedFile);
       }
@@ -341,7 +341,7 @@ export class TextOperations {
 
       try {
         const content = await readFile(resolvedFile, 'utf-8');
-        lines = content.split('\n');
+        lines = splitLines(content);
       } catch (error) {
         throw ShellError.fromNodeError(error as NodeJS.ErrnoException, 'uniq', resolvedFile);
       }
@@ -520,6 +520,16 @@ export class TextOperations {
 
     return results;
   }
+}
+
+/**
+ * Lines of a file's content, like head()/tail() read them: `\n` or `\r\n`
+ * separated, and a final line break ends the last line instead of adding an empty one.
+ */
+function splitLines(content: string): string[] {
+  if (content === '') return [];
+  const text = content.endsWith('\n') ? content.slice(0, -1) : content;
+  return text.split('\n').map((line) => (line.endsWith('\r') ? line.slice(0, -1) : line));
 }
 
 /** Read `length` bytes starting at `position` without loading the whole file. */

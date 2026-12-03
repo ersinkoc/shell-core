@@ -144,9 +144,14 @@ function splitPattern(pattern: string): string[] {
   );
 }
 
+/**
+ * @param dot - Let `*`, `?` and `**` match names starting with `.`. When false, a
+ *   hidden path segment only matches a pattern segment that itself starts with `.`.
+ */
 function matchSegments(
   patternSegments: readonly string[],
-  pathSegments: readonly string[]
+  pathSegments: readonly string[],
+  dot = true
 ): boolean {
   const memo = new Map<number, boolean>();
   const width = pathSegments.length + 1;
@@ -160,11 +165,16 @@ function matchSegments(
     if (pi === patternSegments.length) {
       result = si === pathSegments.length;
     } else if (patternSegments[pi] === '**') {
-      // Zero segments, or consume one and stay on `**`.
-      result = visit(pi + 1, si) || (si < pathSegments.length && visit(pi, si + 1));
+      // Zero segments, or consume one (never a hidden one without `dot`) and stay on `**`.
+      result =
+        visit(pi + 1, si) ||
+        (si < pathSegments.length &&
+          (dot || !pathSegments[si]!.startsWith('.')) &&
+          visit(pi, si + 1));
     } else {
       result =
         si < pathSegments.length &&
+        (dot || !pathSegments[si]!.startsWith('.') || patternSegments[pi]!.startsWith('.')) &&
         matchSegment(patternSegments[pi]!, pathSegments[si]!) &&
         visit(pi + 1, si + 1);
     }
@@ -181,6 +191,14 @@ export function compileGlob(
   patterns: string | readonly string[],
   options: PathMatcherOptions = {}
 ): (path: string) => boolean {
+  return compileMatcher(patterns, options, true);
+}
+
+function compileMatcher(
+  patterns: string | readonly string[],
+  options: PathMatcherOptions,
+  dot: boolean
+): (path: string) => boolean {
   const list = (Array.isArray(patterns) ? patterns : [patterns]) as readonly string[];
   const fold = (value: string): string => (options.nocase ? value.toLowerCase() : value);
   const compiled = list
@@ -196,7 +214,7 @@ export function compileGlob(
     while (normalized.startsWith('./')) normalized = normalized.slice(2);
     if (normalized.length > 1 && normalized.endsWith('/')) normalized = normalized.slice(0, -1);
     const segments = normalized.split('/');
-    return compiled.some((patternSegments) => matchSegments(patternSegments, segments));
+    return compiled.some((patternSegments) => matchSegments(patternSegments, segments, dot));
   };
 }
 
@@ -228,7 +246,8 @@ export async function glob(
   for (const expanded of list.flatMap((pattern) => expandBraces(pattern))) {
     const absolutePattern = isAbsolute(expanded);
     const segments = splitPattern(absolutePattern ? expanded : toSlashes(expanded));
-    const matcher = compileGlob(expanded, { nocase: options.nocase });
+    // Hidden names are matched per segment: `**/.env` does not search inside `.git`.
+    const matcher = compileMatcher(expanded, { nocase: options.nocase }, options.dot === true);
     const allowDot =
       options.dot === true ||
       segments.some((segment) => segment.startsWith('.') && segment !== '.' && segment !== '..');

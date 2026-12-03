@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- `glob()` let `*`, `?` and `**` match hidden names in every segment as soon as one segment of the
+  pattern started with `.`. `glob('**/.eslintrc')` also searched inside `.git/` (and any other hidden
+  directory), and `glob('.github/workflows/*.yml')` returned hidden files such as `.draft.yml`; a
+  `filePipeline().glob(...).remove()` acted on those too. As documented, a name starting with `.` is
+  now only matched by a pattern segment that itself starts with `.`, unless `{ dot: true }`.
+- `sort()` and `uniq()` of a file kept the `\r` of CRLF line endings (so `sort(file, { unique: true })`
+  returned `a` and `a\r` as different lines), and `uniq()` reported an extra empty line for the
+  file's final newline (`1 ` with `{ count: true }`). Files are now split into lines the way
+  `head()` and `tail()` already did.
+
 ## [1.3.2] - 2026-12-03
 
 ### Fixed

@@ -709,6 +709,18 @@ describe('text processing', () => {
     assert.equal(await quiet().head(join(dir, 'big'), { lines: 2 }), 'line 0\nline 1');
   });
 
+  test('sort and uniq read file lines like head and tail (CRLF, final newline)', async () => {
+    const dir = temp();
+    writeFileSync(join(dir, 'crlf'), 'b\r\na\r\nb\r\na');
+    writeFileSync(join(dir, 'lf'), 'b\na\nb\n');
+    assert.equal(await quiet().sort(join(dir, 'crlf')), 'a\na\nb\nb');
+    assert.equal(await quiet().sort(join(dir, 'crlf'), { unique: true }), 'a\nb');
+    assert.equal(await quiet().uniq(join(dir, 'crlf')), 'b\na');
+    const text = new TextOperations();
+    assert.deepEqual(await text.uniq(join(dir, 'lf')), ['b', 'a']);
+    assert.deepEqual(await text.uniq(join(dir, 'lf'), { count: true }), ['2 b', '1 a']);
+  });
+
   test('TextPipeline grep with a global RegExp keeps every match', async () => {
     assert.deepEqual(await quiet().textPipeline().grep(/a/g).execute(['a', 'a', 'a', 'a']), [
       'a',
@@ -863,6 +875,31 @@ describe('glob matching', () => {
     }
     assert.deepEqual(await quiet().glob('top.js', { cwd: dir }), ['top.js']);
     assert.deepEqual(await glob('nope/*.js', { cwd: dir }), []);
+  });
+
+  test('a dot segment in the pattern does not let ** or * match other hidden names', async () => {
+    const dir = temp();
+    for (const d of ['a', '.git/hooks', '.github/workflows']) {
+      mkdirSync(join(dir, d), { recursive: true });
+    }
+    for (const f of [
+      '.eslintrc',
+      'a/.eslintrc',
+      '.git/hooks/.eslintrc',
+      '.github/workflows/ci.yml',
+      '.github/workflows/.draft.yml',
+    ]) {
+      writeFileSync(join(dir, f), '');
+    }
+    assert.deepEqual(await glob('**/.eslintrc', { cwd: dir }), ['.eslintrc', 'a/.eslintrc']);
+    assert.deepEqual(await glob('.github/workflows/*.yml', { cwd: dir }), [
+      '.github/workflows/ci.yml',
+    ]);
+    assert.deepEqual(await glob('**/.eslintrc', { cwd: dir, dot: true }), [
+      '.eslintrc',
+      '.git/hooks/.eslintrc',
+      'a/.eslintrc',
+    ]);
   });
 });
 
