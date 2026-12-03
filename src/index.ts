@@ -111,7 +111,7 @@ export {
 } from './transaction.js';
 
 // Version and metadata
-export const VERSION = '1.3.1';
+export const VERSION = '1.3.2';
 export const PACKAGE_NAME = '@oxog/shell-core';
 
 // Quick start examples in JSDoc

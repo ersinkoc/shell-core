@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.3.2] - 2026-12-03
+
 ### Fixed
 - A file watcher with `awaitWriteFinish` started a new stability timer after `close()` when a
   `stat()` begun before `close()` (for a change event, or for a stability check of a file that was
