@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- A file watcher with `awaitWriteFinish` started a new stability timer after `close()` when a
+  `stat()` begun before `close()` (for a change event, or for a stability check of a file that was
+  still changing) settled afterwards. The timer kept the process alive and could re-arm itself for
+  as long as the file kept changing. `close()` now stops the stability checks for good.
+
 ## [1.3.1] - 2026-12-02
 
 ### Fixed

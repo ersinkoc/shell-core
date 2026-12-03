@@ -275,6 +275,11 @@ export class FileWatcherImpl extends EventEmitter implements FileWatcher {
   }
 
   private handleWriteFinish(path: string, eventType: 'rename' | 'change', stats: Stats): void {
+    // A stat started before close() may settle after it: schedule nothing then.
+    if (this.closed) {
+      return;
+    }
+
     const existingTimer = this.stabilityTimers.get(path);
     if (existingTimer) {
       clearTimeout(existingTimer);
