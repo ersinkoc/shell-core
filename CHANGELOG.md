@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.3.4] - 2026-12-04
+
 ### Fixed
 
 - `transaction()`: a negative or `NaN` `timeout` is rejected with `ERR_OUT_OF_RANGE`, like `exec()`. Before, a negative value made the transaction time out and roll back after about 1 ms, and `NaN` silently disabled the timeout.
