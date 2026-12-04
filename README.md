@@ -99,6 +99,11 @@ const shell = createShell({
   has no limit unless `maxBuffer` is given; the shell's `spawn` uses `config.maxBuffer`.
 - `retries` only retries transient errors (`EBUSY`, `EMFILE`, `ENFILE`, `ENOSPC`, `TIMEOUT`).
   Commands are never re-run unless you pass an explicit `retry` option to `exec`/`spawn`.
+- Errors thrown by your callbacks never fail or undo the work that triggered them. Those from an
+  `'operationComplete'` listener, a transaction's `onRollback` or its rollback-event listeners are
+  printed with `console.error` (prefixed `[@oxog/shell-core]`); those from a watcher's listeners or
+  its `ignored` predicate go to the watcher's `'error'` listeners (`'watchError'` on a shell), or
+  are printed when it has none.
 
 ### File System Operations
 

@@ -144,6 +144,24 @@ export interface TransactionalShell {
 }
 
 /**
+ * Run a user callback (an option callback or an event emission) whose failure
+ * nobody can catch: its error is printed with `console.error`.
+ */
+function reportCallbackError(call: () => unknown, what: string): void {
+  const report = (error: unknown) => {
+    console.error(`[@oxog/shell-core] ${what} failed:`, error);
+  };
+  try {
+    const result = call();
+    if (result && typeof (result as PromiseLike<unknown>).then === 'function') {
+      (result as PromiseLike<unknown>).then(undefined, report);
+    }
+  } catch (error) {
+    report(error);
+  }
+}
+
+/**
  * Transaction implementation with rollback capabilities
  */
 export class Transaction extends EventEmitter implements TransactionalShell {
@@ -650,19 +668,22 @@ export class Transaction extends EventEmitter implements TransactionalShell {
     this.clearTimer();
 
     // Execute rollback steps in reverse order
+    // A throwing onRollback or listener must not keep a step from being undone,
+    // count as a failed step, or stop the remaining steps: it is printed.
     for (const rollbackStep of this.rollbackSteps) {
+      reportCallbackError(() => this.options.onRollback?.(rollbackStep), 'onRollback');
       try {
-        if (this.options.onRollback) {
-          this.options.onRollback(rollbackStep);
-        }
-
         await this.executeRollbackStep(rollbackStep);
-        this.emit('rollbackStep', rollbackStep);
       } catch (error) {
         this.rollbackErrors.push({ step: rollbackStep, error });
-        this.emit('rollbackError', { step: rollbackStep, error });
+        reportCallbackError(
+          () => this.emit('rollbackError', { step: rollbackStep, error }),
+          "'rollbackError' listener"
+        );
         // Continue with other rollback steps even if one fails
+        continue;
       }
+      reportCallbackError(() => this.emit('rollbackStep', rollbackStep), "'rollbackStep' listener");
     }
 
     if (this.rollbackErrors.length === 0) {

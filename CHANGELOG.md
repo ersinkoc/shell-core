@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- A transaction's rollback was cut short by user callbacks: an `onRollback` that threw kept that step from being undone (the file stayed changed and the step was reported as a rollback failure), a throwing `'rollbackStep'` listener made a successfully undone step count as failed (keeping the backups), and a throwing `'rollbackError'` listener stopped the rollback halfway, leaving the remaining steps undone and the transaction in the `failed` state. Every step is now undone and counted on its own result; callback errors are printed with `console.error`.
+- A throwing `'operationComplete'` listener turned a successful operation into a failed one: `exec()`, `spawn()` and `writeFile()` rejected and lost their result, `copy()` and the other file operations emitted `'error'` (or rejected with `fatal: true`), and inside a transaction the step was rolled back. The listener's error is now printed with `console.error` and the operation succeeds.
+- Errors thrown by a file watcher's listeners were lost: a throwing `'add'`, `'change'` or `'unlink'` listener was swallowed, a throwing `'ready'` listener was reported as "Failed to setup file watchers" (or, with no `'error'` listener, became an unhandled rejection), and a throwing `ignored` predicate was silently treated as "not ignored". They now go to the watcher's `'error'` listeners (`'watchError'` on a shell) as they are, or are printed with `console.error` when there is none.
+
 ## [1.3.4] - 2026-12-04
 
 ### Fixed

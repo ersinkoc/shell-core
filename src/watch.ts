@@ -70,7 +70,7 @@ export class FileWatcherImpl extends EventEmitter implements FileWatcher {
 
       if (this.closed) return;
       this.isReady = true;
-      this.emit('ready');
+      this.deliver('ready');
     } catch (error) {
       this.emit(
         'error',
@@ -173,9 +173,9 @@ export class FileWatcherImpl extends EventEmitter implements FileWatcher {
             const entryPath = join(dirPath, entry.name);
             if (!this.shouldIgnore(entryPath)) {
               if (entry.isFile()) {
-                this.emit('add', entryPath);
+                this.deliver('add', entryPath);
               } else if (entry.isDirectory()) {
-                this.emit('addDir', entryPath);
+                this.deliver('addDir', entryPath);
               }
             }
           }
@@ -226,7 +226,7 @@ export class FileWatcherImpl extends EventEmitter implements FileWatcher {
 
     // Emit add event for existing file if not ignoring initial
     if (!this.options.ignoreInitial && this.isReady) {
-      this.emit('add', filePath);
+      this.deliver('add', filePath);
     }
   }
 
@@ -262,7 +262,7 @@ export class FileWatcherImpl extends EventEmitter implements FileWatcher {
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
         // File was deleted
-        this.emit('unlink', path);
+        this.deliver('unlink', path);
 
         // Remove watcher if it exists
         const watcher = this.watchers.get(path);
@@ -307,7 +307,7 @@ export class FileWatcherImpl extends EventEmitter implements FileWatcher {
         }
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
-          this.emit('unlink', path);
+          this.deliver('unlink', path);
         }
         this.stabilityTimers.delete(path);
       }
@@ -319,13 +319,13 @@ export class FileWatcherImpl extends EventEmitter implements FileWatcher {
   private emitEvent(eventType: 'rename' | 'change', path: string, stats: Stats): void {
     if (stats.isFile()) {
       if (eventType === 'rename') {
-        this.emit('add', path, stats);
+        this.deliver('add', path, stats);
       } else {
-        this.emit('change', path, stats);
+        this.deliver('change', path, stats);
       }
     } else if (stats.isDirectory()) {
       if (eventType === 'rename') {
-        this.emit('addDir', path, stats);
+        this.deliver('addDir', path, stats);
         // Watch the new directory if recursive
         if (this.options.recursive) {
           this.watchDirectory(path).catch((error) => {
@@ -334,6 +334,35 @@ export class FileWatcherImpl extends EventEmitter implements FileWatcher {
         }
       }
     }
+  }
+
+  /**
+   * Emit a watch event. Nobody can catch a listener's error here (it runs from
+   * a file-system callback or a timer), so it goes to the 'error' event.
+   */
+  private deliver(event: string, ...args: unknown[]): void {
+    try {
+      this.emit(event, ...args);
+    } catch (error) {
+      this.reportCallbackError(error);
+    }
+  }
+
+  /**
+   * Report an error thrown by a listener or the `ignored` predicate: to the
+   * 'error' listeners, or `console.error` when there are none (or one throws).
+   */
+  private reportCallbackError(error: unknown): void {
+    if (this.listenerCount('error') > 0) {
+      try {
+        this.emit('error', error);
+        return;
+      } catch (listenerError) {
+        console.error("[@oxog/shell-core] watcher 'error' listener failed:", listenerError);
+        return;
+      }
+    }
+    console.error('[@oxog/shell-core] watcher listener failed:', error);
   }
 
   private shouldIgnore(path: string): boolean {
@@ -359,7 +388,9 @@ export class FileWatcherImpl extends EventEmitter implements FileWatcher {
     if (typeof this.options.ignored === 'function') {
       try {
         return this.options.ignored(relativePath);
-      } catch {
+      } catch (error) {
+        // Not ignored, as before, but the failure is reported
+        this.reportCallbackError(error);
         return false;
       }
     }

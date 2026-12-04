@@ -133,6 +133,19 @@ export class Shell extends EventEmitter implements ShellCore {
     };
   }
 
+  /**
+   * Emit 'operationComplete' for an operation that has already succeeded. A
+   * throwing listener must not turn it into a failure (an 'error' event, a
+   * rejection, a transaction rollback), so its error is printed instead.
+   */
+  private emitComplete(payload: Record<string, unknown>): void {
+    try {
+      this.emit('operationComplete', payload);
+    } catch (error) {
+      console.error('[@oxog/shell-core] operationComplete listener failed:', error);
+    }
+  }
+
   public getConfig(): Readonly<ShellConfig> {
     return { ...this.config };
   }
@@ -251,7 +264,7 @@ export class Shell extends EventEmitter implements ShellCore {
 
     try {
       await this.fs.copy(source, dest, mergedOptions);
-      this.emit('operationComplete', { operation: 'copy', source, dest });
+      this.emitComplete({ operation: 'copy', source, dest });
     } catch (error) {
       this.emit('error', error);
       if (this.config.fatal) throw error;
@@ -268,7 +281,7 @@ export class Shell extends EventEmitter implements ShellCore {
 
     try {
       await this.fs.move(source, dest, mergedOptions);
-      this.emit('operationComplete', { operation: 'move', source, dest });
+      this.emitComplete({ operation: 'move', source, dest });
     } catch (error) {
       this.emit('error', error);
       if (this.config.fatal) throw error;
@@ -285,7 +298,7 @@ export class Shell extends EventEmitter implements ShellCore {
 
     try {
       await this.fs.remove(path, mergedOptions);
-      this.emit('operationComplete', { operation: 'remove', path });
+      this.emitComplete({ operation: 'remove', path });
     } catch (error) {
       this.emit('error', error);
       if (this.config.fatal) throw error;
@@ -302,7 +315,7 @@ export class Shell extends EventEmitter implements ShellCore {
 
     try {
       await this.fs.mkdir(path, mergedOptions);
-      this.emit('operationComplete', { operation: 'mkdir', path });
+      this.emitComplete({ operation: 'mkdir', path });
     } catch (error) {
       this.emit('error', error);
       if (this.config.fatal) throw error;
@@ -318,7 +331,7 @@ export class Shell extends EventEmitter implements ShellCore {
 
     try {
       await this.fs.touch(path, mergedOptions);
-      this.emit('operationComplete', { operation: 'touch', path });
+      this.emitComplete({ operation: 'touch', path });
     } catch (error) {
       this.emit('error', error);
       if (this.config.fatal) throw error;
@@ -353,7 +366,7 @@ export class Shell extends EventEmitter implements ShellCore {
     try {
       await fsMkdir(dirname(resolved), { recursive: true });
       await fsWriteFile(resolved, content, typeof content === 'string' ? { encoding } : undefined);
-      this.emit('operationComplete', { operation: 'writeFile', path: resolved });
+      this.emitComplete({ operation: 'writeFile', path: resolved });
     } catch (error) {
       const shellError = ShellError.fromNodeError(
         error as NodeJS.ErrnoException,
@@ -399,7 +412,7 @@ export class Shell extends EventEmitter implements ShellCore {
 
     try {
       const result = await this.process.exec(command, mergedOptions);
-      this.emit('operationComplete', { operation: 'exec', command, result });
+      this.emitComplete({ operation: 'exec', command, result });
       return result;
     } catch (error) {
       this.emit('error', error);
@@ -427,7 +440,7 @@ export class Shell extends EventEmitter implements ShellCore {
 
     try {
       const result = await this.process.spawn(command, args, mergedOptions);
-      this.emit('operationComplete', { operation: 'spawn', command, args, result });
+      this.emitComplete({ operation: 'spawn', command, args, result });
       return result;
     } catch (error) {
       this.emit('error', error);
@@ -439,7 +452,7 @@ export class Shell extends EventEmitter implements ShellCore {
   public async which(command: string): Promise<string | null> {
     try {
       const result = await this.process.which(command, this.commandEnv());
-      this.emit('operationComplete', { operation: 'which', command, result });
+      this.emitComplete({ operation: 'which', command, result });
       return result;
     } catch (error) {
       this.emit('error', error);
@@ -476,7 +489,7 @@ export class Shell extends EventEmitter implements ShellCore {
 
     try {
       const results = await this.process.parallel(scoped, mergedOptions);
-      this.emit('operationComplete', { operation: 'parallel', commands, results });
+      this.emitComplete({ operation: 'parallel', commands, results });
       return results;
     } catch (error) {
       this.emit('error', error);
@@ -493,7 +506,7 @@ export class Shell extends EventEmitter implements ShellCore {
   ): Promise<string[]> {
     try {
       const results = await this.text.grep(pattern, files, options);
-      this.emit('operationComplete', { operation: 'grep', pattern, files, results });
+      this.emitComplete({ operation: 'grep', pattern, files, results });
       return results;
     } catch (error) {
       this.emit('error', error);
@@ -521,7 +534,7 @@ export class Shell extends EventEmitter implements ShellCore {
         files,
         options as SedOptions | undefined
       );
-      this.emit('operationComplete', { operation: 'sed', pattern, replacement, files, results });
+      this.emitComplete({ operation: 'sed', pattern, replacement, files, results });
       return results.join('\n');
     } catch (error) {
       this.emit('error', error);
@@ -534,7 +547,7 @@ export class Shell extends EventEmitter implements ShellCore {
   public async head(file: string, options?: any): Promise<string> {
     try {
       const results = await this.text.head(file, options as HeadTailOptions | undefined);
-      this.emit('operationComplete', { operation: 'head', file, results });
+      this.emitComplete({ operation: 'head', file, results });
       return results.join('\n');
     } catch (error) {
       this.emit('error', error);
@@ -547,7 +560,7 @@ export class Shell extends EventEmitter implements ShellCore {
   public async tail(file: string, options?: any): Promise<string> {
     try {
       const results = await this.text.tail(file, options as HeadTailOptions | undefined);
-      this.emit('operationComplete', { operation: 'tail', file, results });
+      this.emitComplete({ operation: 'tail', file, results });
       return results.join('\n');
     } catch (error) {
       this.emit('error', error);
@@ -560,7 +573,7 @@ export class Shell extends EventEmitter implements ShellCore {
   public async sort(input: string[] | string, options?: any): Promise<string> {
     try {
       const results = await this.text.sort(input, options as SortOptions | undefined);
-      this.emit('operationComplete', { operation: 'sort', input, results });
+      this.emitComplete({ operation: 'sort', input, results });
       return results.join('\n');
     } catch (error) {
       this.emit('error', error);
@@ -577,7 +590,7 @@ export class Shell extends EventEmitter implements ShellCore {
   public async uniq(input: string[] | string, options?: any): Promise<string> {
     try {
       const results = await this.text.uniq(input, options as UniqOptions | undefined);
-      this.emit('operationComplete', { operation: 'uniq', input, results });
+      this.emitComplete({ operation: 'uniq', input, results });
       return results.join('\n');
     } catch (error) {
       this.emit('error', error);
@@ -591,7 +604,7 @@ export class Shell extends EventEmitter implements ShellCore {
   ): Promise<{ lines: number; words: number; chars: number; bytes: number; file: string }[]> {
     try {
       const results = await this.text.wc(files);
-      this.emit('operationComplete', { operation: 'wc', files, results });
+      this.emitComplete({ operation: 'wc', files, results });
       return results;
     } catch (error) {
       this.emit('error', error);
