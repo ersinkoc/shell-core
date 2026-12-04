@@ -18,6 +18,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   file's final newline (`1 ` with `{ count: true }`). Files are now split into lines the way
   `head()` and `tail()` already did.
 
+### Documentation
+- README "Text Processing" and the JSDoc of `sed()`/`uniq()` now state how they differ from GNU
+  `sed`/`uniq` (behaviour unchanged): `sed()` replaces in the whole file, so without
+  `{ global: true }` a string pattern replaces only the first match in the file (not the first
+  per line), `^`/`$` of a string pattern match the start/end of the file, and a `RegExp` pattern
+  keeps its own flags (`global` is ignored); `uniq()` removes every repeated line, not only
+  adjacent ones, keeping first-occurrence order. A test pins both behaviours.
+
 ## [1.3.2] - 2026-12-03
 
 ### Fixed

@@ -598,6 +598,7 @@ export class TextPipeline extends Pipeline<string, string> {
     }, `grep-${pattern}`) as TextPipeline;
   }
 
+  /** Replaces in each line; a string pattern replaces every match on the line. */
   public sed(pattern: string | RegExp, replacement: string): TextPipeline {
     const regex = typeof pattern === 'string' ? new RegExp(pattern, 'g') : pattern;
 

@@ -374,6 +374,21 @@ async function deploy() {
 - `head(file, options?)`, `tail(file, options?)`, `sort(input, options?)`, `uniq(input, options?)`, `wc(files)`
 - `textPipeline()` - chain `grep`, `sed`, `head`, `tail`, `sort`, `unique`, `count`, `join`, `map`, `filter`
 
+`sed()` and `uniq()` work on the whole file, not line by line, so they differ from GNU `sed`
+and `uniq`:
+
+- `sed(pattern, replacement, file)` runs one `String#replace` over the whole content. Without
+  `{ global: true }` a string pattern replaces only the **first match in the file** (GNU
+  `s/foo/X/` replaces the first match on every line); with `global` it replaces every match.
+  A string pattern is a regular expression without the `m` flag, so `^` and `$` match only at
+  the start and end of the file. A `RegExp` pattern is used as given: its own flags decide,
+  and the `global` option is ignored (pass `/foo/g` or `/^foo/gm`).
+- `uniq(input)` removes **every** repeated line, not only adjacent ones (GNU `uniq` needs
+  `sort` first): `a, b, a, a` gives `a, b`, with `{ count: true }` `3 a, 1 b`. Lines keep the
+  order of their first occurrence; `repeated` and `unique` select by the total count.
+- The `textPipeline()` `sed` step is line based: a string pattern replaces every match on
+  each line.
+
 #### Pipeline Operations
 - `pipeline(options?)` - Generic pipeline (`map`, `filter`, `transform`, `parallel`, `progress`)
 - `filePipeline(options?)` - `glob`, `find`, `filterBySize`, `filterByType`, `filterByAge`, `rename`, `copyTo`, `moveTo`, `remove`, `compress('gzip')`, `getInfo`

@@ -496,6 +496,11 @@ export class Shell extends EventEmitter implements ShellCore {
     }
   }
 
+  /**
+   * Replaces `pattern` in the whole content of each file (not line by line like GNU sed):
+   * without `{ global: true }` a string pattern replaces only the first match in the file.
+   * A `RegExp` pattern is used with its own flags. See `TextOperations.sed`.
+   */
   public async sed(
     pattern: string | RegExp,
     replacement: string,
@@ -558,6 +563,10 @@ export class Shell extends EventEmitter implements ShellCore {
     }
   }
 
+  /**
+   * Removes every repeated line, not only adjacent ones like GNU uniq (`a, b, a` gives
+   * `a, b`). See `TextOperations.uniq`.
+   */
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- public API: the 1.x signature (UniqOptions)
   public async uniq(input: string[] | string, options?: any): Promise<string> {
     try {

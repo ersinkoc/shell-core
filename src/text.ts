@@ -8,6 +8,11 @@ import { resolvePath, validatePath, pathExists, getFileInfo } from './utils.js';
 export interface SedOptions {
   readonly inPlace?: boolean;
   readonly backup?: string;
+  /**
+   * Replace every match of a string pattern in the file instead of only the first match
+   * in the whole file (not per line, unlike GNU sed). Ignored for a `RegExp` pattern,
+   * whose own flags decide.
+   */
   readonly global?: boolean;
 }
 
@@ -27,6 +32,10 @@ export interface HeadTailOptions {
   readonly verbose?: boolean;
 }
 
+/**
+ * Options for `uniq()`. Duplicates are counted over the whole input, not only between
+ * adjacent lines as in GNU uniq.
+ */
 export interface UniqOptions {
   readonly count?: boolean;
   readonly repeated?: boolean;
@@ -157,6 +166,13 @@ export class TextOperations {
     return results;
   }
 
+  /**
+   * Replaces `pattern` in each file with one `String#replace` over the whole content (not
+   * line by line like GNU sed). A string pattern is a regular expression without the `m`
+   * flag (`^`/`$` match only at the start/end of the file) and replaces only the first match
+   * in the file unless `global` is set. A `RegExp` pattern is used as given (`global` is
+   * ignored). Returns the new contents, or `Modified: <file>` lines with `inPlace`.
+   */
   public async sed(
     pattern: string | RegExp,
     replacement: string,
@@ -328,6 +344,11 @@ export class TextOperations {
     return lines;
   }
 
+  /**
+   * Removes repeated lines from a file (path) or an array of lines. Unlike GNU uniq, every
+   * repeat is removed, not only adjacent ones (`a, b, a` gives `a, b`): lines keep the order
+   * of their first occurrence, and `count`, `repeated` and `unique` use the total count.
+   */
   public async uniq(input: string[] | string, options: UniqOptions = {}): Promise<string[]> {
     let lines: string[];
 

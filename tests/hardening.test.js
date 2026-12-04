@@ -721,6 +721,28 @@ describe('text processing', () => {
     assert.deepEqual(await text.uniq(join(dir, 'lf'), { count: true }), ['2 b', '1 a']);
   });
 
+  test('sed() and uniq() work on the whole file, unlike GNU sed/uniq (documented)', async () => {
+    const dir = temp();
+    writeFileSync(join(dir, 'sed'), 'foo foo\nfoo\n');
+    writeFileSync(join(dir, 'uniq'), 'a\nb\na\na\n');
+    const text = new TextOperations();
+    // Without `global` a string pattern replaces the first match in the file (GNU: per line)
+    assert.deepEqual(await text.sed('foo', 'X', join(dir, 'sed')), ['X foo\nfoo\n']);
+    assert.deepEqual(await text.sed('foo', 'X', join(dir, 'sed'), { global: true }), ['X X\nX\n']);
+    // No `m` flag: ^ is the start of the file; a RegExp keeps its own flags
+    assert.deepEqual(await text.sed('^foo', 'X', join(dir, 'sed'), { global: true }), [
+      'X foo\nfoo\n',
+    ]);
+    assert.deepEqual(await text.sed(/foo/, 'X', join(dir, 'sed'), { global: true }), [
+      'X foo\nfoo\n',
+    ]);
+    assert.deepEqual(await text.sed(/^foo/gm, 'X', join(dir, 'sed')), ['X foo\nX\n']);
+    // Every repeat is removed, not only adjacent ones (GNU uniq: a, b, a)
+    assert.deepEqual(await text.uniq(join(dir, 'uniq')), ['a', 'b']);
+    assert.deepEqual(await text.uniq(join(dir, 'uniq'), { count: true }), ['3 a', '1 b']);
+    assert.equal(await quiet().uniq(['a', 'b', 'a']), 'a\nb');
+  });
+
   test('TextPipeline grep with a global RegExp keeps every match', async () => {
     assert.deepEqual(await quiet().textPipeline().grep(/a/g).execute(['a', 'a', 'a', 'a']), [
       'a',
