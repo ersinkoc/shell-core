@@ -7,8 +7,8 @@ import {
   type SpawnOptions as NodeSpawnOptions,
 } from 'child_process';
 import { constants as osConstants } from 'os';
-import { existsSync } from 'fs';
-import { access, constants as fsConstants, readdir, readFile, stat } from 'fs/promises';
+import { existsSync, readdirSync, readFileSync } from 'fs';
+import { access, constants as fsConstants, stat } from 'fs/promises';
 import { delimiter, extname, isAbsolute, join } from 'path';
 import { promisify } from 'util';
 import type { ExecOptions, SpawnOptions, CommandResult } from './types.js';
@@ -23,43 +23,54 @@ function signalExitCode(signal: string): number {
   return 128 + (number ?? 0);
 }
 
-/** `[pid, ppid]` for every visible process (POSIX). */
-async function processTable(): Promise<[number, number][]> {
+/** A visible process (POSIX): `stopped` is true when it is stopped, a zombie or dead. */
+interface ProcessEntry {
+  pid: number;
+  ppid: number;
+  stopped: boolean;
+}
+
+/** Stopped (`T`, `t`), zombie (`Z`) or dead (`X`): the process cannot start another one. */
+const STOPPED_STATE = /^[TtZX]/;
+
+/** Every visible process (POSIX). */
+async function processTable(): Promise<ProcessEntry[]> {
   if (process.platform === 'linux') {
-    const table: [number, number][] = [];
-    for (const entry of await readdir('/proc')) {
+    // Read synchronously: these are in-memory files, and under load an awaited read
+    // per process took up to seconds for a full table instead of milliseconds.
+    const table: ProcessEntry[] = [];
+    for (const entry of readdirSync('/proc')) {
       if (!/^\d+$/.test(entry)) continue;
       try {
         // Format: "pid (comm) state ppid ..."; comm may contain spaces and parentheses.
-        const fields = await readFile(`/proc/${entry}/stat`, 'utf8');
-        const ppid = Number(fields.slice(fields.lastIndexOf(')') + 2).split(' ')[1]);
-        table.push([Number(entry), ppid]);
+        const fields = readFileSync(`/proc/${entry}/stat`, 'utf8');
+        const [state = '', ppid] = fields.slice(fields.lastIndexOf(')') + 2).split(' ');
+        table.push({ pid: Number(entry), ppid: Number(ppid), stopped: STOPPED_STATE.test(state) });
       } catch {
         // The process exited while the table was read.
       }
     }
     return table;
   }
-  const { stdout } = await promisify(nodeExecFile)('ps', ['-A', '-o', 'pid=,ppid=']);
+  const { stdout } = await promisify(nodeExecFile)('ps', ['-A', '-o', 'pid=,ppid=,stat=']);
   return stdout
     .split('\n')
-    .map((line) => line.trim().split(/\s+/).map(Number) as [number, number])
-    .filter(([pid, ppid]) => Number.isInteger(pid) && Number.isInteger(ppid));
+    .map((line) => line.trim().split(/\s+/))
+    .map(([pid, ppid, state = '']) => ({
+      pid: Number(pid),
+      ppid: Number(ppid),
+      stopped: STOPPED_STATE.test(state),
+    }))
+    .filter(({ pid, ppid }) => Number.isInteger(pid) && Number.isInteger(ppid));
 }
 
-/** PIDs of every descendant of `rootPid` (best effort: empty when the table cannot be read). */
-async function descendantPids(rootPid: number): Promise<number[]> {
-  let table: [number, number][];
-  try {
-    table = await processTable();
-  } catch {
-    return [];
-  }
+/** PIDs of every descendant of `rootPid` in `table`. */
+function descendantsIn(table: readonly ProcessEntry[], rootPid: number): number[] {
   const found: number[] = [];
   const queue = [rootPid];
   while (queue.length > 0) {
     const parent = queue.shift()!;
-    for (const [pid, ppid] of table) {
+    for (const { pid, ppid } of table) {
       if (ppid === parent && pid !== rootPid && !found.includes(pid)) {
         found.push(pid);
         queue.push(pid);
@@ -69,12 +80,73 @@ async function descendantPids(rootPid: number): Promise<number[]> {
   return found;
 }
 
+/** `process.kill()` that ignores processes which have already exited. */
+function signalPid(pid: number, signal: NodeJS.Signals | number): boolean {
+  try {
+    process.kill(pid, signal);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Rounds of {@link freezeTree} before it settles for the processes found so far. */
+const FREEZE_ROUNDS = 20;
+
+/**
+ * Stop (SIGSTOP) a process and all of its descendants, so that none of them can
+ * start another process while the tree is signalled, and return the descendants
+ * (best effort: empty when the process table cannot be read).
+ *
+ * A process that is still running when the table is read may start a new process
+ * that the table misses, so the table is read again until one read finds no new
+ * descendants and every process found was already seen stopped by the read before.
+ */
+async function freezeTree(rootPid: number): Promise<number[]> {
+  const frozen = new Set<number>();
+  let confirmed = false;
+  for (let round = 0; round < FREEZE_ROUNDS; round++) {
+    let table: ProcessEntry[];
+    try {
+      table = await processTable();
+    } catch {
+      break;
+    }
+    const tree = descendantsIn(table, rootPid);
+    const fresh = tree.filter((pid) => !frozen.has(pid));
+    for (const pid of fresh) {
+      if (signalPid(pid, 'SIGSTOP')) frozen.add(pid);
+    }
+    if (fresh.length === 0 && confirmed) break;
+    const byPid = new Map(table.map((entry) => [entry.pid, entry]));
+    confirmed =
+      fresh.length === 0 && [rootPid, ...tree].every((pid) => byPid.get(pid)?.stopped ?? true);
+    if (fresh.length === 0 && !confirmed) {
+      // A stop signal takes effect when the process is next scheduled.
+      await new Promise((resolve) => setTimeout(resolve, 1));
+    }
+  }
+  return [...frozen];
+}
+
+/** Signals that stop a process: continuing a frozen tree would cancel them. */
+const STOP_SIGNALS = new Set<NodeJS.Signals | number>(
+  (['SIGSTOP', 'SIGTSTP', 'SIGTTIN', 'SIGTTOU'] as const).flatMap((name) => {
+    const number = (osConstants.signals as Record<string, number | undefined>)[name];
+    return number === undefined ? [name] : [name, number];
+  })
+);
+
 /**
  * Signal a child and, on POSIX, every process it started (a shell's commands,
  * `npm run` scripts, ...). Killing only the direct child leaves its descendants
  * running, and those holding the output pipes keep the command from finishing.
- * The descendants are collected before the child is signalled, while they are
- * still attached to it.
+ *
+ * The tree is stopped first and collected while it is stopped: a process that is
+ * still running could start another one after the process table was read, and
+ * that one would be re-parented, and keep running, once its parent died. The
+ * signal is then sent to every process of the tree, which is continued (SIGCONT)
+ * so that it acts on the signal (a handler for SIGTERM runs as usual).
  */
 async function killProcessTree(
   child: ChildProcess,
@@ -97,17 +169,23 @@ async function killProcessTree(
     }
     return [];
   }
-  const descendants = child.pid !== undefined ? await descendantPids(child.pid) : [];
-  if (child.exitCode === null && child.signalCode === null) child.kill(signal);
-  const targets = [...new Set([...descendants, ...alsoSignal])];
-  for (const pid of targets) {
-    try {
-      process.kill(pid, signal);
-    } catch {
-      // Already exited.
+  const running = (): boolean => child.exitCode === null && child.signalCode === null;
+  const rootPid = child.pid;
+  const rootStopped = rootPid !== undefined && running() && signalPid(rootPid, 'SIGSTOP');
+  let descendants: number[] = [];
+  try {
+    // Once the child has exited, its descendants belong to another parent (and
+    // its pid may belong to another process): only a running child is collected.
+    if (rootStopped) descendants = await freezeTree(rootPid);
+    if (running()) child.kill(signal);
+    for (const pid of new Set([...descendants, ...alsoSignal])) signalPid(pid, signal);
+  } finally {
+    if (!STOP_SIGNALS.has(signal)) {
+      if (rootStopped && running()) signalPid(rootPid, 'SIGCONT');
+      for (const pid of descendants) signalPid(pid, 'SIGCONT');
     }
   }
-  return targets;
+  return [...new Set([...descendants, ...alsoSignal])];
 }
 
 /**

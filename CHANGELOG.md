@@ -30,6 +30,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   integers above the limit), and a transaction was rolled back right away. These values are now
   rejected with a `RangeError` (`code: 'ERR_OUT_OF_RANGE'`), as `exec()` already did for `Infinity`;
   use `0` for no timeout.
+- On Linux and macOS, a `timeout` or an aborted `signal` could leave processes of the command
+  running: a process the command started while its process tree was being collected (the next
+  `cmd &` of a shell script, a loop that keeps starting commands) was missed, outlived the killed
+  shell and kept running. On a busy machine collecting the tree took up to a second or more, so
+  this happened readily, and it also delayed the signal to the command itself by as long. The
+  command and its processes are now paused (`SIGSTOP`) before they are collected, then sent the
+  signal and resumed (`SIGCONT`), so nothing can start in between and `SIGTERM` handlers still run.
 
 ### Documentation
 - README "Text Processing" and the JSDoc of `sed()`/`uniq()` now state how they differ from GNU

@@ -288,6 +288,66 @@ describe('exit status propagation', { skip: isWin }, () => {
     }
   });
 
+  test(
+    'a command that keeps starting processes is killed entirely',
+    { timeout: 20000 },
+    async () => {
+      // Every process the shell starts while its tree is being collected must die too.
+      const running = (pid) => {
+        try {
+          if (existsSync('/proc/self/stat')) {
+            const stat = readFileSync(`/proc/${pid}/stat`, 'utf8');
+            return stat.slice(stat.lastIndexOf(')') + 2)[0] !== 'Z';
+          }
+          process.kill(pid, 0);
+          return true;
+        } catch {
+          return false;
+        }
+      };
+      // Signals are delivered asynchronously: wait (bounded) for all of them at once.
+      const survivorsOf = async (pids) => {
+        for (let i = 0; i < 100 && pids.some(running); i++) {
+          await new Promise((r) => setTimeout(r, 50));
+        }
+        return pids.filter(running);
+      };
+      const dir = temp();
+      const file = join(dir, 'pids');
+      const pids = () =>
+        existsSync(file) ? readFileSync(file, 'utf8').split('\n').filter(Boolean).map(Number) : [];
+      const controller = new AbortController();
+      try {
+        const pending = quiet().spawn(
+          'sh',
+          [
+            '-c',
+            `i=0; while [ $i -lt 500 ]; do sleep 30 >/dev/null 2>&1 & echo $! >> '${file}'; i=$((i+1)); done; wait`,
+          ],
+          { signal: controller.signal }
+        );
+        // Gate: the shell has started its first process and is still starting more.
+        for (let i = 0; i < 400 && pids().length === 0; i++) {
+          await new Promise((r) => setTimeout(r, 25));
+        }
+        controller.abort();
+        await assert.rejects(pending, (err) => err.code === 'ABORT_ERR');
+        const started = pids();
+        assert.ok(started.length > 0, 'nothing started');
+        const survivors = await survivorsOf(started);
+        assert.equal(survivors.length, 0, `${survivors.length} of ${started.length} survived`);
+      } finally {
+        for (const pid of pids()) {
+          try {
+            process.kill(pid, 'SIGKILL');
+          } catch {
+            /* already gone */
+          }
+        }
+      }
+    }
+  );
+
   test('spawn() honours maxBuffer like exec()', async () => {
     const write = (n) => [process.execPath, ['-e', `process.stdout.write("x".repeat(${n}))`]];
     const tooBig = (err) =>
