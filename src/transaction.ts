@@ -173,7 +173,17 @@ export class Transaction extends EventEmitter implements TransactionalShell {
       ...withoutUndefined(options),
     };
 
-    assertTimeoutInRange(this.options.timeout);
+    const timeout = this.options.timeout;
+    if (timeout !== undefined && !(timeout >= 0)) {
+      // A negative or NaN timeout would make setTimeout fire after ~1 ms.
+      throw Object.assign(
+        new RangeError(
+          `The value of "timeout" is out of range. It must be >= 0. Received ${String(timeout)}`
+        ),
+        { code: 'ERR_OUT_OF_RANGE' }
+      );
+    }
+    assertTimeoutInRange(timeout);
     if (this.options.timeout) {
       this.timeoutHandle = setTimeout(() => {
         if (this.state === 'running' || this.state === 'pending') {

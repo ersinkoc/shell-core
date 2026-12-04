@@ -619,6 +619,23 @@ describe('transactions', () => {
     return error;
   };
 
+  test('a negative or NaN timeout is rejected instead of timing out after ~1 ms', async () => {
+    const dir = temp();
+    for (const timeout of [-1, Number.NaN]) {
+      let ran = false;
+      const error = await tx(
+        dir,
+        async () => {
+          ran = true;
+        },
+        { timeout }
+      );
+      assert.equal(error?.code, 'ERR_OUT_OF_RANGE', String(timeout));
+      assert.equal(ran, false);
+    }
+    assert.equal(await tx(dir, async () => {}, { timeout: 5000 }), undefined);
+  });
+
   test('rollback of mkdir never deletes a pre-existing directory', async () => {
     const dir = temp();
     mkdirSync(join(dir, 'existing'));
