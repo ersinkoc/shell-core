@@ -1166,6 +1166,29 @@ describe('options passed as undefined and out-of-range timeouts', () => {
   });
 });
 
+describe('unknown killSignal', () => {
+  test('spawn() rejects an unknown killSignal before starting the command', async () => {
+    // Accepted unchecked, it threw inside the background kill once the timeout or
+    // abort fired: an unhandled rejection that ended the process.
+    const dir = temp();
+    const marker = join(dir, 'ran');
+    const script = `require("fs").writeFileSync(${JSON.stringify(marker)}, "x")`;
+    const processes = new ProcessOperations();
+    for (const killSignal of ['SIGFOO', 'toString', 999]) {
+      await assert.rejects(
+        processes.spawn(process.execPath, ['-e', script], { killSignal, timeout: 1000 }),
+        { name: 'TypeError', code: 'ERR_UNKNOWN_SIGNAL' }
+      );
+    }
+    assert.equal(existsSync(marker), false);
+    const result = await processes.spawn(process.execPath, ['-e', ''], {
+      killSignal: 'SIGINT',
+      silent: true,
+    });
+    assert.equal(result.success, true);
+  });
+});
+
 afterAll(() => {
   for (const name of readdirSync(tmpdir())) {
     if (name.startsWith('sc-hardening-')) {

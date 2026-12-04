@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - `transaction()`: a negative or `NaN` `timeout` is rejected with `ERR_OUT_OF_RANGE`, like `exec()`. Before, a negative value made the transaction time out and roll back after about 1 ms, and `NaN` silently disabled the timeout.
+- `spawn()`: an unknown `killSignal` (e.g. `'SIGFOO'`) is rejected with a `TypeError` (`ERR_UNKNOWN_SIGNAL`) before the command starts, like Node's `child_process.spawn()`. Before, it was only used when the `timeout` or `signal` fired: the kill then threw inside a background promise, an unhandled rejection that ended the process, and the command was never killed.
 
 ## [1.3.3] - 2026-12-04
 

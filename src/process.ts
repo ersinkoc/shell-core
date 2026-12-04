@@ -138,6 +138,26 @@ const STOP_SIGNALS = new Set<NodeJS.Signals | number>(
 );
 
 /**
+ * Reject an unknown `killSignal` up front, like Node's own `child_process.spawn`
+ * (TypeError `ERR_UNKNOWN_SIGNAL`). Checked only when the timeout or abort fires,
+ * it would throw inside the background kill: an unhandled rejection that ends the
+ * process, with the command never killed.
+ */
+function assertKillSignal(signal: NodeJS.Signals | number | undefined): void {
+  if (signal === undefined) return;
+  const signals = osConstants.signals as Record<string, number | undefined>;
+  const known =
+    typeof signal === 'string'
+      ? Object.prototype.hasOwnProperty.call(signals, signal)
+      : typeof signal === 'number' && Object.values(signals).includes(signal);
+  if (!known) {
+    throw Object.assign(new TypeError(`Unknown signal: ${String(signal)}`), {
+      code: 'ERR_UNKNOWN_SIGNAL',
+    });
+  }
+}
+
+/**
  * Signal a child and, on POSIX, every process it started (a shell's commands,
  * `npm run` scripts, ...). Killing only the direct child leaves its descendants
  * running, and those holding the output pipes keep the command from finishing.
@@ -484,6 +504,7 @@ export class ProcessOperations {
   ): Promise<CommandResult> {
     return new Promise((resolve, reject) => {
       assertTimeoutInRange(options.timeout);
+      assertKillSignal(options.killSignal);
       const spawnOptions = {
         cwd: options.cwd ? resolvePath(options.cwd) : process.cwd(),
         env: { ...process.env, ...options.env },
