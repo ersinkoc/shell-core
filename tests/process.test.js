@@ -1,12 +1,19 @@
 import { test, describe } from 'vitest';
 import { strict as assert } from 'node:assert';
 import { join } from 'path';
-import { writeFile, mkdir, rm } from 'fs/promises';
+import { writeFile, mkdtemp, rm } from 'fs/promises';
 import { tmpdir } from 'os';
 import { createShell } from '../src/index.ts';
 
-const testDir = join(tmpdir(), 'shell-process-test-' + Date.now());
 const shell = createShell({ silent: true, retries: 0 });
+
+// A directory of its own for one test, removed when that test finishes (pass or
+// fail), so tests neither depend on order nor clash under --sequence.concurrent.
+async function makeTestDir(onTestFinished) {
+  const dir = await mkdtemp(join(tmpdir(), 'shell-process-test-'));
+  onTestFinished(() => rm(dir, { recursive: true, force: true }));
+  return dir;
+}
 
 describe('Process Execution Tests', () => {
   test('should execute simple commands', async () => {
@@ -31,8 +38,8 @@ describe('Process Execution Tests', () => {
     );
   });
 
-  test('should execute commands with options', async () => {
-    await mkdir(testDir, { recursive: true });
+  test('should execute commands with options', async ({ onTestFinished }) => {
+    const testDir = await makeTestDir(onTestFinished);
 
     // Test with custom working directory
     const result = await shell.exec('echo "Current dir test"', {
@@ -42,9 +49,6 @@ describe('Process Execution Tests', () => {
 
     assert.equal(result.success, true);
     assert.ok(result.stdout.includes('Current dir test'));
-
-    // Cleanup
-    await rm(testDir, { recursive: true, force: true });
   });
 
   test('should handle command timeout', async () => {
@@ -69,8 +73,8 @@ describe('Process Execution Tests', () => {
     assert.ok(result.stdout.includes('v') && result.stdout.match(/\d+\.\d+\.\d+/));
   });
 
-  test('should handle spawn with custom options', async () => {
-    await mkdir(testDir, { recursive: true });
+  test('should handle spawn with custom options', async ({ onTestFinished }) => {
+    const testDir = await makeTestDir(onTestFinished);
 
     const testScript = join(testDir, 'test-script.js');
     await writeFile(testScript, 'console.log("Script output:", process.cwd());');
@@ -84,9 +88,6 @@ describe('Process Execution Tests', () => {
     assert.ok(result.stdout.includes('Script output:'));
     // The output should contain the actual directory path
     assert.ok(result.stdout.includes(testDir));
-
-    // Cleanup
-    await rm(testDir, { recursive: true, force: true });
   });
 
   test('should execute parallel commands', async () => {
@@ -178,8 +179,8 @@ describe('Process Execution Tests', () => {
     console.log(`   📊 Large output size: ${result.stdout.length} bytes`);
   });
 
-  test('should handle input to processes', async () => {
-    await mkdir(testDir, { recursive: true });
+  test('should handle input to processes', async ({ onTestFinished }) => {
+    const testDir = await makeTestDir(onTestFinished);
 
     const inputScript = join(testDir, 'input-test.js');
     await writeFile(
@@ -200,19 +201,16 @@ describe('Process Execution Tests', () => {
 
     assert.equal(result.success, true);
     assert.ok(result.stdout.includes('Received: test input data'));
-
-    // Cleanup
-    await rm(testDir, { recursive: true, force: true });
   });
 
-  test('should handle process signals', async () => {
+  test('should handle process signals', async ({ onTestFinished }) => {
     // Skip on Windows as signal handling is different
     if (process.platform === 'win32') {
       console.log('   ⏭️  Skipping signal tests on Windows');
       return;
     }
 
-    await mkdir(testDir, { recursive: true });
+    const testDir = await makeTestDir(onTestFinished);
 
     const signalScript = join(testDir, 'signal-test.js');
     await writeFile(
@@ -237,14 +235,11 @@ describe('Process Execution Tests', () => {
     const duration = Date.now() - startTime;
 
     assert.ok(duration < 3000); // Should be killed before timeout
-
-    // Cleanup
-    await rm(testDir, { recursive: true, force: true });
   });
 
-  test('should handle command retries', async () => {
+  test('should handle command retries', async ({ onTestFinished }) => {
     // Create a command that fails first two times
-    await mkdir(testDir, { recursive: true });
+    const testDir = await makeTestDir(onTestFinished);
     const retryScript = join(testDir, 'retry-test.js');
     await writeFile(
       retryScript,
@@ -282,9 +277,6 @@ describe('Process Execution Tests', () => {
 
     assert.equal(result.success, true);
     assert.ok(result.stdout.includes('succeeded'));
-
-    // Cleanup
-    await rm(testDir, { recursive: true, force: true });
   });
 
   test('should handle concurrent process execution', async () => {
@@ -308,8 +300,8 @@ describe('Process Execution Tests', () => {
     console.log(`   📊 Concurrent processes (${numProcs}): ${duration}ms`);
   });
 
-  test('should handle process cleanup', async () => {
-    await mkdir(testDir, { recursive: true });
+  test('should handle process cleanup', async ({ onTestFinished }) => {
+    const testDir = await makeTestDir(onTestFinished);
 
     const cleanupScript = join(testDir, 'cleanup-test.js');
     await writeFile(
@@ -329,9 +321,6 @@ describe('Process Execution Tests', () => {
 
     assert.equal(result.success, true);
     assert.ok(result.stdout.includes('Process cleanup executed'));
-
-    // Cleanup
-    await rm(testDir, { recursive: true, force: true });
   });
 
   test('should measure execution performance', async () => {
