@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.3.3] - 2026-12-04
+
 ### Fixed
 - `glob()` let `*`, `?` and `**` match hidden names in every segment as soon as one segment of the
   pattern started with `.`. `glob('**/.eslintrc')` also searched inside `.git/` (and any other hidden
