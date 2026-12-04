@@ -18,7 +18,7 @@ import type {
   SpawnOptions,
 } from './types.js';
 import { ShellError } from './errors.js';
-import { pathExists, getFileInfo } from './utils.js';
+import { assertTimeoutInRange, getFileInfo, pathExists, withoutUndefined } from './utils.js';
 
 /** Marks a call made by a transaction: the shell rethrows even when it is not `fatal`. */
 type Internal<T> = T & { readonly __internal: true };
@@ -170,9 +170,10 @@ export class Transaction extends EventEmitter implements TransactionalShell {
       maxRetries: 3,
       timeout: 30000,
       dryRun: false,
-      ...options,
+      ...withoutUndefined(options),
     };
 
+    assertTimeoutInRange(this.options.timeout);
     if (this.options.timeout) {
       this.timeoutHandle = setTimeout(() => {
         if (this.state === 'running' || this.state === 'pending') {

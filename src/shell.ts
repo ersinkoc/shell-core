@@ -36,7 +36,13 @@ import {
   type TransactionManager,
 } from './transaction.js';
 import { ShellError } from './errors.js';
-import { globalPathCache, getFileInfo, resolvePath, validatePath } from './utils.js';
+import {
+  globalPathCache,
+  getFileInfo,
+  resolvePath,
+  validatePath,
+  withoutUndefined,
+} from './utils.js';
 import { glob as globFiles, type GlobOptions } from './glob.js';
 import { mkdir as fsMkdir, readFile as fsReadFile, writeFile as fsWriteFile } from 'fs/promises';
 import { dirname } from 'path';
@@ -384,7 +390,7 @@ export class Shell extends EventEmitter implements ShellCore {
       encoding: this.config.encoding,
       shell: this.config.shell,
       silent: this.config.silent,
-      ...options,
+      ...withoutUndefined(options),
       env: this.commandEnv(options?.env),
       // Commands are not idempotent: they are only re-run when the caller asks for it
       // explicitly. A non-zero exit is returned as `{ success: false, code }`.
@@ -414,7 +420,7 @@ export class Shell extends EventEmitter implements ShellCore {
       encoding: this.config.encoding,
       shell: false, // spawn defaults to false unless explicitly set
       silent: this.config.silent,
-      ...options,
+      ...withoutUndefined(options),
       env: this.commandEnv(options?.env),
       retry: options?.retry,
     };
@@ -456,7 +462,7 @@ export class Shell extends EventEmitter implements ShellCore {
     ) as typeof commands;
     const mergedOptions = {
       concurrency: this.config.parallel,
-      ...options,
+      ...withoutUndefined(options),
       execOptions: {
         cwd: this.config.cwd,
         env: this.commandEnv(),

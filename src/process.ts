@@ -13,7 +13,7 @@ import { delimiter, extname, isAbsolute, join } from 'path';
 import { promisify } from 'util';
 import type { ExecOptions, SpawnOptions, CommandResult } from './types.js';
 import { ShellError, withRetry } from './errors.js';
-import { resolvePath, isWindows } from './utils.js';
+import { resolvePath, isWindows, withoutUndefined, assertTimeoutInRange } from './utils.js';
 
 /**
  * Shell-style exit status for a process terminated by a signal (128 + signal number).
@@ -258,6 +258,7 @@ export class ProcessOperations {
           { code: 'ERR_OUT_OF_RANGE' }
         );
       }
+      assertTimeoutInRange(timeout);
 
       if (signal?.aborted) {
         reject(abortError(signal, 'exec'));
@@ -404,6 +405,7 @@ export class ProcessOperations {
     startTime: number
   ): Promise<CommandResult> {
     return new Promise((resolve, reject) => {
+      assertTimeoutInRange(options.timeout);
       const spawnOptions = {
         cwd: options.cwd ? resolvePath(options.cwd) : process.cwd(),
         env: { ...process.env, ...options.env },
@@ -695,7 +697,10 @@ export class ProcessOperations {
           const result =
             typeof cmd === 'string'
               ? await this.exec(cmd, defaults)
-              : await this.spawn(cmd.command, cmd.args, { ...defaults, ...cmd.options });
+              : await this.spawn(cmd.command, cmd.args, {
+                  ...defaults,
+                  ...withoutUndefined(cmd.options),
+                });
 
           results[currentIndex] = result;
 

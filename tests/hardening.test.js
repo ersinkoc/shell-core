@@ -1,6 +1,6 @@
 // Regression tests for the 1.1.0 hardening pass. Every destructive test runs in a
 // fresh temporary directory.
-import { test, describe, afterAll } from 'vitest';
+import { test, describe, afterAll, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -29,6 +29,7 @@ import {
   FileSystemOperations,
   ProcessOperations,
   TextOperations,
+  Transaction,
   GitPlugin,
   VERSION,
   isSubpath,
@@ -1020,6 +1021,72 @@ describe('CLI', () => {
       assert.equal((await cli(['--version'])).stdout.trim(), `@oxog/shell-core v${pkg.version}`);
     }
   );
+});
+
+describe('options passed as undefined and out-of-range timeouts', () => {
+  test('exec()/spawn() options passed as undefined keep the shell configuration', async () => {
+    const seen = [];
+    const record = (method) =>
+      vi.spyOn(ProcessOperations.prototype, method).mockImplementation(async (...args) => {
+        seen.push(args.at(-1));
+        return { stdout: '', stderr: '', code: 0, signal: null, success: true, duration: 0 };
+      });
+    const spies = [record('exec'), record('spawn')];
+    try {
+      const sh = createShell({ silent: true, retries: 0, timeout: 1234, maxBuffer: 4096 });
+      const unset = { timeout: undefined, maxBuffer: undefined, silent: undefined };
+      await sh.exec('cmd', unset);
+      await sh.spawn('cmd', [], unset);
+      await sh.parallel([{ command: 'cmd', options: unset }]);
+    } finally {
+      for (const spy of spies) spy.mockRestore();
+    }
+    assert.equal(seen.length, 3);
+    for (const options of seen) {
+      assert.equal(options.timeout, 1234);
+      assert.equal(options.maxBuffer, 4096);
+      assert.equal(options.silent, true);
+    }
+  });
+
+  test('transaction options passed as undefined keep the defaults', async () => {
+    const dir = temp();
+    const file = join(dir, 'data.txt');
+    writeFileSync(file, 'old');
+    const cwd = process.cwd();
+    process.chdir(dir); // the default backupDir is relative to the working directory
+    try {
+      await quiet().transaction(async (tx) => tx.writeFile(file, 'new'), {
+        backupDir: undefined,
+        timeout: undefined,
+      });
+    } finally {
+      process.chdir(cwd);
+    }
+    assert.equal(readFileSync(file, 'utf8'), 'new');
+  });
+
+  test('timeouts above 2147483647 ms are rejected instead of firing at once', async () => {
+    const dir = temp();
+    const marker = join(dir, 'ran');
+    const script = `require("fs").writeFileSync(${JSON.stringify(marker)}, "x")`;
+    const processes = new ProcessOperations();
+    for (const timeout of [2 ** 31, Infinity]) {
+      await assert.rejects(processes.spawn(process.execPath, ['-e', script], { timeout }), {
+        code: 'ERR_OUT_OF_RANGE',
+      });
+      await assert.rejects(processes.exec(`"${process.execPath}" -e '${script}'`, { timeout }), {
+        code: 'ERR_OUT_OF_RANGE',
+      });
+      assert.throws(() => new Transaction(quiet(), { timeout }), { code: 'ERR_OUT_OF_RANGE' });
+    }
+    assert.equal(existsSync(marker), false);
+    const result = await processes.spawn(process.execPath, ['-e', ''], {
+      timeout: 2 ** 31 - 1,
+      silent: true,
+    });
+    assert.equal(result.success, true);
+  });
 });
 
 afterAll(() => {

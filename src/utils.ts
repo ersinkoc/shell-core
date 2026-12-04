@@ -5,6 +5,32 @@ import type { FileInfo } from './types.js';
 import { ShellError } from './errors.js';
 import { compileGlob, type PathMatcherOptions } from './glob.js';
 
+/**
+ * Copy of an options object without the keys whose value is `undefined`, so a
+ * caller forwarding an unset option (`{ timeout: undefined }`) keeps the default.
+ */
+export function withoutUndefined<T extends object>(options: T | undefined): Partial<T> {
+  if (!options) return {};
+  return Object.fromEntries(
+    Object.entries(options).filter(([, value]) => value !== undefined)
+  ) as Partial<T>;
+}
+
+/** Longest delay setTimeout honours: longer ones (and Infinity) fire after about 1ms. */
+const MAX_TIMEOUT_MS = 2_147_483_647;
+
+/** Rejects a timeout that setTimeout would run at once instead of after `timeout` ms. */
+export function assertTimeoutInRange(timeout: number | undefined): void {
+  if (timeout !== undefined && timeout > MAX_TIMEOUT_MS) {
+    throw Object.assign(
+      new RangeError(
+        `The value of "timeout" is out of range. It must be <= ${MAX_TIMEOUT_MS}. Received ${String(timeout)}`
+      ),
+      { code: 'ERR_OUT_OF_RANGE' }
+    );
+  }
+}
+
 export function isWindows(): boolean {
   return platform() === 'win32';
 }

@@ -17,6 +17,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   returned `a` and `a\r` as different lines), and `uniq()` reported an extra empty line for the
   file's final newline (`1 ` with `{ count: true }`). Files are now split into lines the way
   `head()` and `tail()` already did.
+- An option passed to `exec()`, `spawn()` or `parallel()` as `undefined` replaced the shell's
+  configuration instead of falling back to it: `shell.exec(cmd, { silent: undefined })` printed the
+  output of a `silent` shell, and `{ timeout: undefined, maxBuffer: undefined }` dropped the
+  configured timeout and output limit (`spawn()` then ran without any timeout or limit). Such options
+  now keep the shell's settings.
+- `transaction(fn, { backupDir: undefined })` failed on the first file operation with
+  `The "paths[0]" argument must be of type string`, and `{ timeout: undefined }` turned off the
+  default 30 s timeout. Options passed as `undefined` now keep their defaults.
+- A `timeout` above 2147483647 ms (about 24.8 days) or `Infinity` fired after about 1 ms, because
+  that is how timers treat such delays: `spawn()` killed the command right away (also `exec()` for
+  integers above the limit), and a transaction was rolled back right away. These values are now
+  rejected with a `RangeError` (`code: 'ERR_OUT_OF_RANGE'`), as `exec()` already did for `Infinity`;
+  use `0` for no timeout.
 
 ### Documentation
 - README "Text Processing" and the JSDoc of `sed()`/`uniq()` now state how they differ from GNU
