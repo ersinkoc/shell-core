@@ -552,7 +552,7 @@ export class HotReloader extends EventEmitter {
     } = {}
   ) {
     super();
-    this.debounceTime = options.debounceTime || 300;
+    this.debounceTime = options.debounceTime ?? 300;
   }
 
   public watch(paths: string | readonly string[], watchOptions: WatchOptions = {}): this {

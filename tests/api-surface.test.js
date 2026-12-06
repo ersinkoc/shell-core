@@ -424,6 +424,12 @@ describe('HotReloader', () => {
     await reloader.close(); // idempotent
   });
 
+  test('debounceTime: 0 is kept (no debounce), not replaced by the 300 ms default', () => {
+    assert.equal(new HotReloader({ debounceTime: 0 })['debounceTime'], 0);
+    assert.equal(new HotReloader()['debounceTime'], 300);
+    assert.equal(new HotReloader({ debounceTime: undefined })['debounceTime'], 300);
+  });
+
   test('shouldReload accepts every path without an extension list', () => {
     const reloader = new HotReloader();
     assert.equal(reloader.shouldReload('anything'), true);
